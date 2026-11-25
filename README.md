@@ -239,6 +239,21 @@ and check `SHA256SUMS`. The Windows archive has been executed on GitHub Actions
 verification remains inspect-only for Windows and macOS. There is no crates.io release
 yet.
 
+The `aarch64-apple-darwin` archive was also run successfully on a native Apple Silicon
+Mac: `--version`, `doctor` and `targets` all completed. On first launch, macOS may apply
+quarantine to the downloaded executable. After verifying `SHA256SUMS`, extract it and,
+if macOS blocks it, remove the quarantine attribute from that executable before running it:
+
+```bash
+xattr -d com.apple.quarantine ./omnibuild
+./omnibuild --version
+./omnibuild doctor
+./omnibuild targets
+```
+
+The release binary is ad-hoc signed; verify its signature with `codesign --verify
+./omnibuild` if desired.
+
 ### Package-manager packaging
 
 No package manager has a published OmniBuild package yet. The repository now contains
