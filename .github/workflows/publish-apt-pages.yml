@@ -58,6 +58,12 @@ jobs:
           fi
           cp dist/apt-repo/omnibuild.gpg.asc dist/apt-repo/README.txt 2>/dev/null || printf 'Unsigned test repository. Do not use in production.\n' > dist/apt-repo/README.txt
       - uses: actions/configure-pages@v5
+        with:
+          # Create the Pages site (source: GitHub Actions) if this repo
+          # has never had Pages enabled; otherwise this step fails with
+          # a 404 from the Pages API. Enabling Pages manually in
+          # Settings > Pages also satisfies this.
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist/apt-repo
