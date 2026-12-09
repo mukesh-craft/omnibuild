@@ -6,7 +6,7 @@ on:
       release_tag:
         description: Release tag to build assets for (source ref and version suffix)
         required: true
-        default: v0.1.1
+        default: v0.1.2
       upload_to_release:
         description: Attach generated archives and SHA256SUMS to the release
         type: boolean

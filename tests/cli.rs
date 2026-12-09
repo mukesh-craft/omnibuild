@@ -297,7 +297,9 @@ fn package_writes_verified_tar_and_zip_archives() {
                 .as_str()
                 .and_then(|path| Path::new(path).file_name())
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("omnibuild-0.1.1-"))
+                .is_some_and(|name| {
+                    name.starts_with(&format!("omnibuild-{}-", env!("CARGO_PKG_VERSION")))
+                })
         }),
         "archive naming should use version-target layout"
     );

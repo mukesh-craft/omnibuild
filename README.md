@@ -7,10 +7,10 @@ inspects the result, runs it when possible, and writes manifests, hashes, cache 
 and release archives. It is built for the awkward space between Cargo, CMake, Zig, qemu
 and a machine that cannot natively run every target it builds for.
 
-> **Status: experimental 0.1.1.** OmniBuild is a working proof of concept, not
+> **Status: experimental 0.1.2.** OmniBuild is a working proof of concept, not
 > production build infrastructure. The verified target matrix is deliberately small,
 > and the CLI may change. Prebuilt Linux, Windows, Android and macOS archives are
-> attached to the [v0.1.1 release](https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.1).
+> attached to the [v0.1.2 release](https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2).
 > The Windows and macOS archives have been executed on native CI runners. Package-manager
 > recipes for Termux, apt, Homebrew, winget, Scoop and Chocolatey are in the tree, but none
 > of those channels is published yet.
@@ -49,7 +49,7 @@ and a machine that cannot natively run every target it builds for.
 | Where does it run? | Linux x86-64/aarch64, Android aarch64, macOS ARM64 and Windows x86-64. The primary development and verification host is Termux on Android aarch64. No daemon, account, database, or hosted service is required. |
 | What does it produce? | Verified artifacts, per-target logs and manifests, release manifests, content-addressed cache entries, and `.tar.gz`/`.zip` release archives with checksums. |
 | How does it verify? | Binary format, architecture and executable kind; optional smoke execution; SHA-256 hashes; command records and toolchain versions. |
-| What is the status? | Experimental 0.1.1 proof of concept. The verified matrix is intentionally narrow and the CLI may change. |
+| What is the status? | Experimental 0.1.2 proof of concept. The verified matrix is intentionally narrow and the CLI may change. |
 | How is it licensed? | Source-available under the OmniBuild License 1.0, with a separate GPLv2 alternative. See [License](#license). |
 
 ## Why this project exists
@@ -89,7 +89,7 @@ successful compiler exit code is not enough evidence. Its current concrete uses 
   aarch64 phone or tablet. OmniBuild builds Android artifacts natively, cross-builds
   Linux and desktop artifacts, and uses qemu or wasmtime only where execution is
   trustworthy.
-- **Release gates for self-hosted binaries.** The project builds its own v0.1.1 archives
+- **Release gates for self-hosted binaries.** The project builds its own v0.1.2 archives
   with `omnibuild release`, writes manifests and hashes, and executes the macOS and
   Windows archives on native CI runners before publishing them.
 - **CI artifact audits.** On a normal CI runner, OmniBuild can produce a machine-readable
@@ -225,15 +225,15 @@ Optional:
 cargo install --path .
 ```
 
-Prebuilt **v0.1.1** archives:
+Prebuilt **v0.1.2** archives:
 
-- `omnibuild-0.1.1-linux-x86_64-musl.tar.gz`
-- `omnibuild-0.1.1-windows-x86_64.zip`
-- `omnibuild-0.1.1-aarch64-linux-android.tar.gz`
-- `omnibuild-0.1.1-aarch64-apple-darwin.tar.gz`
+- `omnibuild-0.1.2-linux-x86_64-musl.tar.gz`
+- `omnibuild-0.1.2-windows-x86_64.zip`
+- `omnibuild-0.1.2-aarch64-linux-android.tar.gz`
+- `omnibuild-0.1.2-aarch64-apple-darwin.tar.gz`
 
 Download them from the
-[v0.1.1 release](https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.1)
+[v0.1.2 release](https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2)
 and check `SHA256SUMS`. The Windows archive has been executed on GitHub Actions
 `windows-latest`; the macOS archive has been executed on `macos-26-arm64`. Termux
 verification remains inspect-only for Windows and macOS. There is no crates.io release
@@ -261,7 +261,7 @@ validated recipes and manifests for the planned channels. They are intentionally
 documented as installable until each external registry or repository is published and
 passes an install-and-run check.
 
-| Channel | In-tree package source | `v0.1.1` coverage | External step |
+| Channel | In-tree package source | `v0.1.2` coverage | External step |
 |---|---|---|---|
 | Termux `pkg` | `packaging/termux/omnibuild/build.sh` | Android ARM64 | `termux-packages` PR or self-hosted repo |
 | Debian/Ubuntu `apt` | `packaging/debian/`, `packaging/apt/` | `amd64` from the static musl archive | Host and sign the apt repository |
@@ -274,9 +274,9 @@ The in-tree files can be tested locally:
 
 ```bash
 # Build and install a Debian package from the static Linux archive.
-packaging/debian/build-deb.sh dist/release/omnibuild-0.1.1-linux-x86_64-musl.tar.gz \
-  0.1.1 amd64 dist/packages
-sudo apt install ./dist/packages/omnibuild_0.1.1_amd64.deb
+packaging/debian/build-deb.sh dist/release/omnibuild-0.1.2-linux-x86_64-musl.tar.gz \
+  0.1.2 amd64 dist/packages
+sudo apt install ./dist/packages/omnibuild_0.1.2_amd64.deb
 
 # Install the ARM64 Homebrew formula without a tap.
 brew install --formula ./packaging/homebrew/omnibuild.rb
@@ -549,8 +549,8 @@ dist/<project>/
 └── packages/
     ├── manifest.json             # package manifest
     ├── SHA256SUMS
-    ├── <project>-<target>-0.1.1.tar.gz
-    └── <project>-<target>-0.1.1.zip
+    ├── <project>-<target>-0.1.2.tar.gz
+    └── <project>-<target>-0.1.2.zip
 ```
 
 The local cache lives in `.omnibuild-cache/` by default. Both `dist/` and
@@ -737,7 +737,7 @@ environment.
 
 ### Is it production-ready?
 
-No. It is an experimental 0.1.1 proof of concept with a deliberately narrow verified
+No. It is an experimental 0.1.2 proof of concept with a deliberately narrow verified
 matrix. Use it to make build evidence explicit, not as the only gate for a production
 release.
 
@@ -760,7 +760,7 @@ These are current, intentional limits, not a wish list:
 | Cache | Local final-artifact cache plus reusable Flint runtime objects; no shared or remote cache. |
 | Isolation | No sandbox. Flint cross-builds use per-target scratch dirs and isolated temp/Zig cache paths; build scripts still run with the invoking user's permissions and network access. |
 | Distribution | Package recipes and manifests for Termux, apt, Homebrew, winget, Scoop and Chocolatey are in the tree, but none is published in an external registry yet. No crates.io release. |
-| Stability | 0.1.1 is experimental; the CLI and manifest schema may change. |
+| Stability | 0.1.2 is experimental; the CLI and manifest schema may change. |
 
 ## Roadmap
 
