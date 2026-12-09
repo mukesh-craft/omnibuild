@@ -1498,6 +1498,481 @@ fn release_inspects_windows_arm64_with_llvm_mingw_when_available() {
     assert_eq!(result["artifact"]["architecture"], "aarch64");
     let _ = fs::remove_dir_all(&dir);
 }
+#[test]
+fn project_tests_mark_cargo_project_tested_when_passing() {
+    let dir = temp_project("project-tests-pass");
+    rust_project_files(
+        &dir,
+        "fn main() { println!(\"hello\"); }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() { assert_eq!(2 + 2, 4); }\n}\n",
+    );
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "tested");
+    assert_eq!(result["test_run"]["success"], true);
+    let checks = result["checks"].as_array().expect("checks");
+    assert!(
+        checks
+            .iter()
+            .any(|c| c["name"] == "project test suite" && c["passed"] == true)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn project_tests_fail_build_when_test_fails() {
+    let dir = temp_project("project-tests-fail");
+    rust_project_files(
+        &dir,
+        "fn main() { println!(\"hello\"); }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_fails() { assert_eq!(2 + 2, 5); }\n}\n",
+    );
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        !output.status.success(),
+        "failing project tests must fail the build"
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "failed");
+    // Native smoke-run still executed before the test suite ran.
+    assert_eq!(result["level"], "executed");
+    assert_eq!(result["test_run"]["success"], false);
+    assert!(
+        result["artifact"]["path"]
+            .as_str()
+            .is_some_and(|p| Path::new(p).is_file())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn go_project(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("go.mod"), "module example.com/hello\n\ngo 1.21\n").unwrap();
+    fs::write(
+        dir.join("main.go"),
+        "package main\n\nimport \"fmt\"\n\nfunc greet() string { return \"hello\" }\n\nfunc main() { fmt.Println(greet()) }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main_test.go"),
+        "package main\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) {\n\tif greet() != \"hello\" {\n\t\tt.Fatal(\"unexpected greeting\")\n\t}\n}\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn go_builds_executes_and_tests_when_go_available() {
+    if which::which("go").is_err() {
+        return;
+    }
+    let dir = temp_project("go-hello");
+    go_project(&dir);
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "go");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "executed");
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["level"], "tested");
+    assert_eq!(result["test_run"]["success"], true);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn go_cross_builds_windows_when_go_available() {
+    if which::which("go").is_err() || std::env::consts::OS == "windows" {
+        return;
+    }
+    let dir = temp_project("go-windows");
+    go_project(&dir);
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "windows-x86_64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "inspected");
+    assert_eq!(result["artifact"]["format"], "PE");
+    assert_eq!(result["artifact"]["architecture"], "x86_64");
+    let _ = fs::remove_dir_all(&dir);
+}
+#[test]
+fn swift_builds_executes_and_tests_when_swift_available() {
+    if which::which("swift").is_err() {
+        return;
+    }
+    let dir = temp_project("swift-hello");
+    fs::create_dir_all(dir.join("Sources/hello")).unwrap();
+    fs::create_dir_all(dir.join("Tests/helloTests")).unwrap();
+    fs::write(
+        dir.join("Package.swift"),
+        "// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: \"hello\", products: [.executable(name: \"hello\", targets: [\"hello\"])], targets: [.executableTarget(name: \"hello\", path: \"Sources/hello\"), .testTarget(name: \"helloTests\", dependencies: [\"hello\"], path: \"Tests/helloTests\")])\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Sources/hello/main.swift"),
+        "func greet() -> String { return \"hello\" }\nprint(greet())\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Tests/helloTests/helloTests.swift"),
+        "import XCTest\n@testable import hello\nfinal class HelloTests: XCTestCase {\n    func testGreet() { XCTAssertEqual(greet(), \"hello\") }\n}\n",
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "swift");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "executed");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn npm_packs_and_tests_when_node_available() {
+    if which::which("npm").is_err() {
+        return;
+    }
+    let dir = temp_project("npm-hello");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        "{\"name\":\"hello\",\"version\":\"0.1.0\",\"scripts\":{\"build\":\"node -e \\\"require('fs').mkdirSync('dist',{recursive:true});require('fs').writeFileSync('dist/out.txt','hi')\\\"\",\"test\":\"node -e \\\"process.exit(0)\\\"\"}}\n",
+    )
+    .unwrap();
+    fs::write(dir.join("index.js"), "console.log('hello');\n").unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "npm");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "inspected");
+    assert_eq!(result["artifact"]["format"], "Archive");
+    let artifact = result["artifact"]["path"].as_str().expect("artifact path");
+    assert!(
+        artifact.ends_with(".tgz"),
+        "unexpected artifact: {artifact}"
+    );
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["level"], "tested");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn python_builds_wheel_and_tests_when_python_available() {
+    if which::which("python3").is_err() {
+        return;
+    }
+    let dir = temp_project("python-hello");
+    fs::create_dir_all(dir.join("demo")).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    fs::write(
+        dir.join("pyproject.toml"),
+        "[build-system]\nrequires = [\"setuptools>=61\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("demo/__init__.py"),
+        "def greet():\n    return \"hello\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("tests/test_demo.py"),
+        "import unittest\nimport demo\n\nclass TestDemo(unittest.TestCase):\n    def test_greet(self):\n        self.assertEqual(demo.greet(), \"hello\")\n",
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "python");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "inspected");
+    assert_eq!(result["artifact"]["format"], "Archive");
+    let artifact = result["artifact"]["path"].as_str().expect("artifact path");
+    assert!(
+        artifact.ends_with(".whl"),
+        "unexpected artifact: {artifact}"
+    );
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["level"], "tested");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn maven_builds_jar_and_tests_when_maven_available() {
+    if which::which("mvn").is_err() && which::which("java").is_err() {
+        return;
+    }
+    if which::which("mvn").is_err() {
+        return;
+    }
+    let dir = temp_project("maven-hello");
+    fs::create_dir_all(dir.join("src/main/java/demo")).unwrap();
+    fs::create_dir_all(dir.join("src/test/java/demo")).unwrap();
+    fs::write(
+        dir.join("pom.xml"),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>demo</artifactId><version>0.1.0</version><properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties><dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.10.2</version><scope>test</scope></dependency></dependencies><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version></plugin></plugins></build></project>\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main/java/demo/App.java"),
+        "package demo;\npublic class App {\n    public static String greet() { return \"hello\"; }\n    public static void main(String[] args) { System.out.println(greet()); }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/test/java/demo/AppTest.java"),
+        "package demo;\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nclass AppTest {\n    @Test void testGreet() { assertEquals(\"hello\", App.greet()); }\n}\n",
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "maven");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "tested");
+    assert_eq!(result["artifact"]["format"], "Archive");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gradle_builds_jar_and_tests_when_gradle_available() {
+    if which::which("gradle").is_err() {
+        return;
+    }
+    let dir = temp_project("gradle-hello");
+    fs::create_dir_all(dir.join("src/main/java/demo")).unwrap();
+    fs::create_dir_all(dir.join("src/test/java/demo")).unwrap();
+    fs::write(
+        dir.join("build.gradle"),
+        "plugins { id 'java' }\nrepositories { mavenCentral() }\ndependencies { testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'; testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2' }\ntasks.named('test') { useJUnitPlatform() }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main/java/demo/App.java"),
+        "package demo;\npublic class App {\n    public static String greet() { return \"hello\"; }\n    public static void main(String[] args) { System.out.println(greet()); }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/test/java/demo/AppTest.java"),
+        "package demo;\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.assertEquals;\nclass AppTest {\n    @Test void testGreet() { assertEquals(\"hello\", App.greet()); }\n}\n",
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "gradle");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "tested");
+    assert_eq!(result["artifact"]["format"], "Archive");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dotnet_builds_and_tests_when_dotnet_available() {
+    if which::which("dotnet").is_err() {
+        return;
+    }
+    let dir = temp_project("dotnet-hello");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("demo.csproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n    <TargetFramework>net8.0</TargetFramework>\n    <ImplicitUsings>enable</ImplicitUsings>\n    <Nullable>enable</Nullable>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.9.0\" />\n    <PackageReference Include=\"xunit\" Version=\"2.7.0\" />\n    <PackageReference Include=\"xunit.runner.visualstudio\" Version=\"2.5.7\" />\n  </ItemGroup>\n</Project>\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Program.cs"),
+        "Console.WriteLine(Greeter.Greet());\npublic static class Greeter { public static string Greet() => \"hello\"; }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("GreeterTests.cs"),
+        "using Xunit;\npublic class GreeterTests {\n    [Fact] public void TestGreet() { Assert.Equal(\"hello\", Greeter.Greet()); }\n}\n",
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--project-tests",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["adapter"], "dotnet");
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "tested");
+    let _ = fs::remove_dir_all(&dir);
+}
 fn flintc_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FLINTC").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));

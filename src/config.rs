@@ -57,6 +57,10 @@ pub struct VerificationConfig {
     /// e.g. for GUI apps in headless CI. `run_tests` is the legacy gate;
     /// both must be true for a run to happen.
     pub run_artifact: bool,
+    /// Run the project's own test suite (cargo test, go test, ctest, ...)
+    /// after a successful build+inspect; passing tests upgrade the
+    /// verification level to `tested`. Also via --project-tests.
+    pub run_project_tests: bool,
     pub require_target_execution: bool,
 }
 
@@ -141,6 +145,7 @@ impl Default for VerificationConfig {
             check_dependencies: true,
             run_tests: true,
             run_artifact: true,
+            run_project_tests: false,
             require_target_execution: false,
         }
     }
@@ -202,7 +207,7 @@ impl Config {
 
     pub fn sample(name: &str) -> String {
         format!(
-            "version: 1\n\nproject:\n  name: {name}\n  source: .\n\nbuild:\n  system: auto\n  mode: release\n  timeout_secs: 1800\n\ntargets: []\n\ntoolchains:\n  strategy: auto\n  pin_versions: true\n\nworkers:\n  strategy: auto\n  allow_remote: true\n\nverification:\n  inspect_binary: true\n  check_dependencies: true\n  run_tests: true\n  run_artifact: true\n  require_target_execution: false\n\ncache:\n  enabled: true\n\nartifacts:\n  directory: dist/\n  generate_manifest: true\n"
+            "version: 1\n\nproject:\n  name: {name}\n  source: .\n\nbuild:\n  system: auto\n  mode: release\n  timeout_secs: 1800\n\ntargets: []\n\ntoolchains:\n  strategy: auto\n  pin_versions: true\n\nworkers:\n  strategy: auto\n  allow_remote: true\n\nverification:\n  inspect_binary: true\n  check_dependencies: true\n  run_tests: true\n  run_artifact: true\n  run_project_tests: false\n  require_target_execution: false\n\ncache:\n  enabled: true\n\nartifacts:\n  directory: dist/\n  generate_manifest: true\n"
         )
     }
 }

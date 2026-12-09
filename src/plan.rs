@@ -90,6 +90,11 @@ pub fn build_plan(
         source.join(&primary.root).display().to_string()
     };
     let needs_pkg_config = project_needs_pkg_config(source, primary);
+    let project_root = if primary.root == "." {
+        source.to_path_buf()
+    } else {
+        source.join(&primary.root)
+    };
 
     let planned_targets = targets
         .iter()
@@ -103,7 +108,12 @@ pub fn build_plan(
             rust_triple: spec.rust_triple,
             flint_triple: spec.flint_triple,
             binary_format: spec.binary_format,
-            readiness: target_readiness_for_project(spec, &primary.build_system, needs_pkg_config),
+            readiness: target_readiness_for_project(
+                spec,
+                &primary.build_system,
+                needs_pkg_config,
+                &project_root,
+            ),
         })
         .collect();
 
@@ -291,6 +301,7 @@ pub fn target_readiness_for_project(
     spec: &'static TargetSpec,
     adapter: &str,
     needs_pkg_config: bool,
+    project_root: &Path,
 ) -> Readiness {
     let host = target::host();
     let cross = host.map(|host| host.id != spec.id).unwrap_or(true);
@@ -775,70 +786,182 @@ pub fn target_readiness_for_project(
                         ReadinessStatus::Blocked,
                         Some("go not found; install the Go toolchain".to_string()),
                     )
-                } else {
+                } else if crate::adapter::go_os_arch(spec).is_err() {
                     (
                         ReadinessStatus::Experimental,
-                        Some("Go adapter is not implemented yet".to_string()),
+                        Some(format!(
+                            "Go cross-build for `{}` is not supported by the Go adapter",
+                            spec.id
+                        )),
+                    )
+                } else {
+                    (
+                        ReadinessStatus::Ready,
+                        Some(
+                            "builds with `go build` (CGO_ENABLED=0); cross via GOOS/GOARCH"
+                                .to_string(),
+                        ),
                     )
                 }
             }
             "npm" => {
                 let node = toolchain::check_tool("node", None, None);
                 tools.push(node.clone());
-                if !node.available {
+                let npm = toolchain::check_tool("npm", None, Some(&toolchain::install_hint("npm")));
+                tools.push(npm.clone());
+                if !node.available || !npm.available {
                     (
                         ReadinessStatus::Blocked,
-                        Some("node not found; install Node.js".to_string()),
+                        Some("npm builds need Node.js and npm".to_string()),
                     )
                 } else {
                     (
-                        ReadinessStatus::Experimental,
-                        Some("JavaScript adapter is not implemented yet".to_string()),
+                        ReadinessStatus::Ready,
+                        Some(
+                            "installs, optionally builds, and packs with npm; platform-independent"
+                                .to_string(),
+                        ),
                     )
                 }
             }
-            "Maven" | "Gradle" => {
+            "Maven" => {
                 let java = toolchain::check_tool("java", None, None);
                 tools.push(java.clone());
-                if !java.available {
+                let mvnw = project_root.join("mvnw").is_file();
+                let mvn = if mvnw {
+                    ToolCheck {
+                        tool: "mvnw".to_string(),
+                        available: true,
+                        path: None,
+                        hint: None,
+                    }
+                } else {
+                    toolchain::check_tool("mvn", None, Some(&toolchain::install_hint("maven")))
+                };
+                tools.push(mvn.clone());
+                if !java.available || !mvn.available {
                     (
                         ReadinessStatus::Blocked,
-                        Some("java not found; install a JDK".to_string()),
+                        Some(
+                            "Maven builds need a JDK and Maven (or ./mvnw in the project root)"
+                                .to_string(),
+                        ),
                     )
                 } else {
                     (
-                        ReadinessStatus::Experimental,
-                        Some(format!("{adapter} adapter is not implemented yet")),
+                        ReadinessStatus::Ready,
+                        Some(
+                            "builds a jar with Maven; platform-independent for every target"
+                                .to_string(),
+                        ),
+                    )
+                }
+            }
+            "Gradle" => {
+                let java = toolchain::check_tool("java", None, None);
+                tools.push(java.clone());
+                let gradlew = project_root.join("gradlew").is_file();
+                let gradle = if gradlew {
+                    ToolCheck {
+                        tool: "gradlew".to_string(),
+                        available: true,
+                        path: None,
+                        hint: None,
+                    }
+                } else {
+                    toolchain::check_tool("gradle", None, Some(&toolchain::install_hint("gradle")))
+                };
+                tools.push(gradle.clone());
+                if !java.available || !gradle.available {
+                    (
+                        ReadinessStatus::Blocked,
+                        Some(
+                            "Gradle builds need a JDK and Gradle (or ./gradlew in the project root)"
+                                .to_string(),
+                        ),
+                    )
+                } else {
+                    (
+                        ReadinessStatus::Ready,
+                        Some(
+                            "builds a jar with Gradle; platform-independent for every target"
+                                .to_string(),
+                        ),
                     )
                 }
             }
             "SwiftPM" => {
-                let swift = toolchain::check_tool("swift", None, None);
+                let swift =
+                    toolchain::check_tool("swift", None, Some(&toolchain::install_hint("swift")));
                 tools.push(swift.clone());
                 if !swift.available {
                     (
                         ReadinessStatus::Blocked,
                         Some("swift not found; install a Swift toolchain".to_string()),
                     )
-                } else {
+                } else if cross {
                     (
-                        ReadinessStatus::Experimental,
-                        Some("Swift adapter is not implemented yet".to_string()),
+                        ReadinessStatus::Blocked,
+                        Some(
+                            "Swift cross-builds need an explicit SDK (--swift-sdk); only native builds are supported"
+                                .to_string(),
+                        ),
                     )
+                } else {
+                    (ReadinessStatus::Ready, None)
                 }
             }
             "dotnet" => {
-                let dotnet = toolchain::check_tool("dotnet", None, None);
+                let dotnet =
+                    toolchain::check_tool("dotnet", None, Some(&toolchain::install_hint("dotnet")));
                 tools.push(dotnet.clone());
                 if !dotnet.available {
                     (
                         ReadinessStatus::Blocked,
                         Some("dotnet not found; install the .NET SDK".to_string()),
                     )
-                } else {
+                } else if crate::adapter::dotnet_rid(spec).is_err() {
                     (
                         ReadinessStatus::Experimental,
-                        Some(".NET adapter is not implemented yet".to_string()),
+                        Some(format!(
+                            "dotnet publish for `{}` needs a supported runtime identifier (linux/windows/macos x64/arm64)",
+                            spec.id
+                        )),
+                    )
+                } else {
+                    (
+                        ReadinessStatus::Ready,
+                        Some(
+                            "publishes a self-contained single-file app with dotnet publish"
+                                .to_string(),
+                        ),
+                    )
+                }
+            }
+            "Python" => {
+                let python = toolchain::check_tool(
+                    "python3",
+                    None,
+                    Some(&toolchain::install_hint("python3")),
+                );
+                tools.push(python.clone());
+                if !python.available {
+                    (
+                        ReadinessStatus::Blocked,
+                        Some("python3 not found; install Python 3".to_string()),
+                    )
+                } else if cross {
+                    (
+                        ReadinessStatus::Experimental,
+                        Some(
+                            "wheels are built with the host Python; cross-platform wheel tags are not guaranteed"
+                                .to_string(),
+                        ),
+                    )
+                } else {
+                    (
+                        ReadinessStatus::Ready,
+                        Some("builds a wheel with pip wheel".to_string()),
                     )
                 }
             }
@@ -1055,7 +1178,7 @@ mod tests {
         if target::host().map(|host| host.id) == Some("wasm32-wasi") {
             return;
         }
-        let readiness = target_readiness_for_project(wasi, "Cargo", false);
+        let readiness = target_readiness_for_project(wasi, "Cargo", false, Path::new("."));
         assert_eq!(readiness.status, ReadinessStatus::Blocked);
         let reason = readiness.reason.as_deref().unwrap_or_default();
         assert!(reason.contains("rustup target add"), "reason: {reason}");
@@ -1073,7 +1196,7 @@ mod tests {
             // BLOCKED is only the no-NDK expectation.
             return;
         }
-        let readiness = target_readiness_for_project(android, "Cargo", false);
+        let readiness = target_readiness_for_project(android, "Cargo", false, Path::new("."));
         if !crate::toolchain::check_tool("cargo", None, None).available
             || !crate::toolchain::check_tool("zig", None, None).available
         {
@@ -1095,7 +1218,7 @@ mod tests {
             return;
         }
         let windows = target::by_id("windows-arm64").unwrap();
-        let readiness = target_readiness_for_project(windows, "Cargo", false);
+        let readiness = target_readiness_for_project(windows, "Cargo", false, Path::new("."));
         let reason = readiness.reason.as_deref().unwrap_or_default();
         assert!(!reason.contains("llvm-dlltool"), "reason: {reason}");
         assert_eq!(readiness.status, ReadinessStatus::Experimental);

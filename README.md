@@ -150,12 +150,13 @@ is a promise about an untested platform.
 |---|---|
 | Project detection | Cargo, CMake and Flint projects, including monorepo scans. Detection skips build/cache directories and respects `.gitignore`, so staged runtimes/build output are not reported as projects. Marker-only detection also recognises Go, npm, Maven, Gradle, SwiftPM and dotnet projects. |
 | Build planning | Target readiness, native vs cross reporting, host-appropriate missing-tool hints (`brew install …` on macOS, `pkg install …` on Termux), per-target triples, and a `--all` view. For Linux cross targets, projects with pkg-config-driven native deps (glib/GTK/WebKit via `*-sys` crates) are only READY when a cross pkg-config sysroot is configured (`PKG_CONFIG_SYSROOT_DIR` or `PKG_CONFIG_PATH_<target>` containing `glib-2.0.pc`); otherwise plan reports BLOCKED with the missing sysroot. |
-| Native builds | Cargo, CMake and Flint on the host target. |
+| Native builds | Cargo, CMake, Flint, Go, Swift, .NET, Maven, Gradle, npm and Python projects on the host target. Maven/Gradle/npm/Python artifacts are archives (jar/tarball/wheel): they are inspected and checksummed, not executed. |
 | Cargo cross-builds | Linux x86-64 gnu/musl, Linux aarch64, Linux riscv64, Windows x86-64, macOS ARM64 and WASI (`wasm32-wasi`). Uses the installed target std or falls back to `-Z build-std` with `rust-src`; Zig handles linking, and cross builds export per-target `CC_<target>`/`CXX_<target>`/`AR_<target>` (plus `TARGET_CC`/`TARGET_CXX`/`TARGET_AR`) pointing at zig `cc`/`c++`/`ar` wrappers that drop cc-rs's rustc-triple `--target`/`-arch` arguments so C dependencies cross-compile; `rcodesign` ad-hoc signs Mach-O artifacts. Android aarch64 cross-builds work when an NDK sysroot is detected (`ANDROID_NDK_HOME` or `$ANDROID_SDK_ROOT/ndk/<version>`), linking through the NDK clang driver or zig with the NDK stub dir. Windows ARM64 (gnullvm) works when LLVM-MinGW is installed (`$LLVM_MINGW_DIR` or `<prefix>-clang` on PATH), linking through its prefixed clang. |
 | CMake cross-builds | Linux x86-64 gnu/musl, Linux aarch64, Windows x86-64, Linux riscv64 and WASI (`wasm32-wasi`) through Zig compiler/archiver wrappers and a generated CMake toolchain file. |
 | Flint cross-builds | Linux x86-64/aarch64/riscv64, Windows x86-64 and macOS ARM64 through `flintc` plus Zig-compiled Flint runtime sources. Windows/macOS/RISC-V use emitted LLVM IR with a small entry wrapper; RISC-V IR is retargeted to Zig's hard-float `lp64d` ABI. macOS artifacts are ad-hoc signed. Flint WASI uses LLVM IR plus a small POSIX shim and Zig's WASI libc. |
 | Artifact inspection | Verified for ELF, PE/COFF, WebAssembly and Mach-O: format, architecture, executable kind, size and SHA-256. macOS artifacts are ad-hoc signed so they can run on a Mac. |
 | Runtime smoke test | Runs native artifacts directly, `linux-x86_64-musl` through `qemu-x86_64`, and WASI artifacts through `wasmtime`. A non-running artifact is never reported as executed. |
+| Project test suites | `--project-tests` (or `verification.run_project_tests: true`) runs the project's own suite after a successful build+inspect — `cargo test`, `ctest`, `go test`, `mvn test`, `gradle test`, `npm test`, `swift test`, `dotnet test`, pytest/unittest. Passing suites upgrade the level to `tested`; failing suites fail the target with the artifact kept in the manifest. Cross test runs happen only where a runner exists (Cargo musl/qemu and WASI/wasmtime). |
 | Local cache | Implemented and tested: content-addressed cache of successful final artifacts. Cache hits restore, re-hash, re-verify and, when execution is enabled, re-run the artifact with zero build commands. |
 | Packaging | Implemented and tested: per-target `.tar.gz` and `.zip` archives with the artifact, target manifest, release manifest and `SHA256SUMS`; plus a package manifest and top-level checksums. |
 | Machine-readable output | Text, JSON and YAML output for every inspection and build command. |
@@ -634,6 +635,7 @@ targets: []           # empty means host target
 verification:
   run_tests: true     # runs the artifact as a smoke test, not the test suite
   run_artifact: true  # false (or --no-run) inspects without smoke-running, e.g. GUI apps in headless CI
+  run_project_tests: false  # true (or --project-tests) runs the project's own test suite; level becomes `tested`
   require_target_execution: false  # true fails when no runtime can execute the artifact
 
 cache:
@@ -664,6 +666,12 @@ projects and targets you want to build.
 | LLVM binutils | Windows build-std (`llvm-dlltool`, `llvm-ar`) | `pkg install llvm` |
 | CMake + Ninja | CMake projects | `pkg install cmake ninja` |
 | Zig | C/C++ cross-compilation and all cross-linking | `pkg install zig` |
+| Go | Go projects | `pkg install golang` |
+| Node.js + npm | npm projects | `pkg install nodejs` |
+| Swift | SwiftPM projects (native only) | `pkg install swift` |
+| .NET SDK | dotnet projects | `pkg install dotnet` |
+| JDK + Maven/Gradle | Maven/Gradle projects | `pkg install openjdk maven gradle` |
+| Python 3 + pip | Python projects (wheel builds) | `pkg install python` |
 | Android NDK | Android cross-builds (sysroot stubs + clang drivers) | `pkg install android-ndk` (or SDK `ndk/<version>`) |
 | LLVM-MinGW | Windows ARM64 (gnullvm) linking | `LLVM_MINGW_DIR` pointing at an llvm-mingw install |
 | rcodesign | Ad-hoc signing macOS artifacts off-Mac | `cargo install apple-codesign --locked` |
@@ -710,6 +718,8 @@ the generated apt repository remains a workflow artifact for hosting.
 | Flint WASI | `src/adapter.rs` | `release_builds_and_executes_flint_wasi_target_when_tools_are_available`; also verified manually on Termux. |
 | Rust cross-builds | `src/adapter.rs`, `src/plan.rs` | `release_builds_and_executes_rust_cross_target_when_tools_are_available`; manual Termux runs for gnu/aarch64/riscv64 (inspected) and Windows (PE inspected). |
 | WASI execution | `src/build.rs` (`wasmtime`) | Wasm tests assert level `executed`. |
+| Project test suites | `src/build.rs`, per-adapter `test_command` | `project_tests_mark_cargo_project_tested_when_passing`, `project_tests_fail_build_when_test_fails`; Go/Swift/npm/Python/Maven/Gradle/dotnet tests assert `tested` when their toolchains are present. |
+| Go/Swift/npm/Python/Maven/Gradle/dotnet adapters | `src/adapter.rs` | Gated integration tests per ecosystem (skip when the toolchain is absent): `go_builds_executes_and_tests_when_go_available`, `swift_builds_executes_and_tests_when_swift_available`, `npm_packs_and_tests_when_node_available`, `python_builds_wheel_and_tests_when_python_available`, `maven_builds_jar_and_tests_when_maven_available`, `gradle_builds_jar_and_tests_when_gradle_available`, `dotnet_builds_and_tests_when_dotnet_available`. |
 | Windows linker wrapper (.def, versioned `-l`, windres) | `src/adapter.rs` | `windows_linker_wrapper_translates_def_and_versioned_libs`, `windres_wrapper_translates_gnu_args_to_zig_rc`, Windows hello/cdylib/verbatim-lib integration tests. |
 | Android NDK cross | `src/toolchain.rs`, `src/adapter.rs`, `src/plan.rs` | `android_ndk_lib_dir` unit tests, `android_zig_linker_wrapper_resolves_ndk_stubs`, `release_inspects_android_with_ndk_when_available` (gated on a real NDK). |
 | Windows ARM64 (gnullvm) | `src/toolchain.rs`, `src/adapter.rs` | `finds_llvm_mingw_from_env_dir`, `release_inspects_windows_arm64_with_llvm_mingw_when_available` (gated on LLVM-MinGW). |
@@ -810,7 +820,7 @@ These are current, intentional limits, not a wish list:
 
 | Area | Limitation |
 |---|---|
-| Build systems | Only Cargo, CMake and Flint have adapters. Go, npm, Maven, Gradle, SwiftPM and dotnet are detected but not built. |
+| Build systems | Adapters exist for Cargo, CMake, Flint, Go, SwiftPM, dotnet, Maven, Gradle, npm and Python. Swift is native-only; dotnet supports linux/windows/macos x64/arm64 RIDs; Python wheels are built with the host Python. |
 | Monorepos | One primary project per run; the whole repository is not built as a graph. |
 | Flint RISC-V | `flintc` emits soft-float objects directly, so OmniBuild re-emits and retargets LLVM IR to Zig's hard-float `lp64d` ABI. The fixture is built and inspected, but not executed because no RISC-V runner is provisioned. |
 | Flint Android cross-builds | Need a native Android toolchain/NDK; Android Flint builds currently run on the Android host. |
@@ -831,8 +841,6 @@ Deferred, not implemented:
 
 - Shared/remote caches and compiler intermediate caching beyond Flint runtime objects.
 - Remote workers, scheduling, accounts, billing and a dashboard.
-- Go, Java, .NET, JavaScript, Python and Swift adapters.
-- Real test-suite execution and a `tested` verification level.
 - Full test-suite runs on native Windows and macOS runners, beyond the artifact smoke test.
 - A native Android Flint cross-build path with an NDK and a RISC-V execution runner.
 - A current Flint compiler build suitable for CI, so native Windows/macOS Flint execution can run automatically.

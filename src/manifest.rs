@@ -73,6 +73,7 @@ pub struct TargetManifest {
     pub artifact: Option<ArtifactInfo>,
     pub commands: Vec<CommandRecord>,
     pub run: Option<CommandRecord>,
+    pub test_run: Option<CommandRecord>,
     pub cache: Option<CacheRecord>,
     pub error: Option<String>,
     pub generated_at_unix: u64,

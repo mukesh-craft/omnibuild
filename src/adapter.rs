@@ -33,6 +33,12 @@ pub struct BuildResult {
 pub trait Adapter {
     fn name(&self) -> &'static str;
     fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult>;
+    /// Command for the project's own test suite, when this adapter/target
+    /// combination can run one on this host. `None` means no runner is
+    /// available (e.g. cross target without an emulator).
+    fn test_command(&self, _context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        Ok(None)
+    }
 }
 
 pub fn for_build_system(build_system: &str) -> Option<Box<dyn Adapter>> {
@@ -40,6 +46,13 @@ pub fn for_build_system(build_system: &str) -> Option<Box<dyn Adapter>> {
         "Cargo" => Some(Box::new(CargoAdapter)),
         "CMake" => Some(Box::new(CMakeAdapter)),
         "Flint" => Some(Box::new(FlintAdapter)),
+        "Go" => Some(Box::new(GoAdapter)),
+        "Maven" => Some(Box::new(MavenAdapter)),
+        "Gradle" => Some(Box::new(GradleAdapter)),
+        "SwiftPM" => Some(Box::new(SwiftAdapter)),
+        "dotnet" => Some(Box::new(DotnetAdapter)),
+        "npm" => Some(Box::new(NpmAdapter)),
+        "Python" => Some(Box::new(PythonAdapter)),
         _ => None,
     }
 }
@@ -47,6 +60,141 @@ pub fn for_build_system(build_system: &str) -> Option<Box<dyn Adapter>> {
 struct CargoAdapter;
 struct CMakeAdapter;
 struct FlintAdapter;
+struct GoAdapter;
+struct MavenAdapter;
+struct GradleAdapter;
+struct SwiftAdapter;
+struct DotnetAdapter;
+struct NpmAdapter;
+struct PythonAdapter;
+
+fn cargo_command(context: &BuildContext<'_>, test: bool) -> Result<(CommandSpec, bool)> {
+    let cross = context.target.id != target::host_id();
+    let wasi = context.target.os == "wasi";
+    let cargo = toolchain::check_tool("cargo", None, None);
+    let Some(cargo_path) = cargo.path else {
+        bail!("cargo not found; install a Rust toolchain");
+    };
+
+    fs::create_dir_all(context.work_dir)
+        .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+
+    let std_installed = !cross || toolchain::rust_std_installed(context.target.rust_triple);
+    let build_std = cross && !std_installed;
+    if build_std && !toolchain::rust_src_installed() {
+        bail!(
+            "Rust std for `{}` is not installed and rust-src is missing; install the target std or rust-src",
+            context.target.rust_triple
+        );
+    }
+    if cross
+        && context.target.os == "windows"
+        && context.target.arch == "aarch64"
+        && toolchain::find_llvm_mingw(context.target.arch).is_none()
+    {
+        bail!(
+            "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; install LLVM-MinGW or set LLVM_MINGW_DIR (zig cc provides a MinGW-gnu link instead)"
+        );
+    }
+    if cross
+        && context.target.os == "android"
+        && toolchain::android_ndk_lib_dir(context.target).is_none()
+    {
+        bail!(
+            "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs): set ANDROID_NDK_HOME or install the NDK under $ANDROID_SDK_ROOT/ndk, or run OmniBuild on Android (Termux) instead"
+        );
+    }
+    if build_std && wasi {
+        // Fail fast instead of compiling std for minutes and dying
+        // in rust-lld: a build-std sysroot has no WASI crt1/libc.a.
+        bail!(
+            "Rust std for `{}` is not installed and `-Z build-std` cannot link WASI binaries (no crt1-command.o/libc.a in a build-std sysroot); install the target std with `rustup target add {}`",
+            context.target.rust_triple,
+            context.target.rust_triple
+        );
+    }
+
+    let mut spec = CommandSpec::new(PathBuf::from(cargo_path), context.root);
+    spec.arg(if test { "test" } else { "build" });
+    let release = context.mode != "debug";
+    if release {
+        spec.arg("--release");
+    }
+    if cross {
+        spec.arg("--target");
+        spec.arg(context.target.rust_triple);
+    }
+    if build_std {
+        spec.arg("-Z");
+        spec.arg("build-std=std,panic_abort");
+        spec.env("RUSTC_BOOTSTRAP", "1");
+    }
+    if cross && !wasi {
+        let linker = write_cross_linker(context)?;
+        spec.env(cargo_linker_env(context.target.rust_triple), linker);
+        if context.target.abi == "musl" {
+            let flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+            spec.env(
+                "RUSTFLAGS",
+                format!("{} -C link-self-contained=no", flags).trim(),
+            );
+        }
+    }
+    // Issue #3: export per-target CC/CXX/AR (zig cc/c++/ar wrappers) so
+    // cc-rs C dependencies cross-compile instead of looking for a
+    // host-prefixed mingw gcc that does not exist. For WASI, zig is
+    // optional (pure-Rust WASI builds must not regress).
+    if cross && let Some(tools) = write_cargo_cross_tools(context, !wasi)? {
+        for (tool, path) in [("CC", &tools.cc), ("CXX", &tools.cxx), ("AR", &tools.ar)] {
+            for name in cc_env_names(context.target.rust_triple, tool) {
+                if std::env::var_os(&name).is_none() {
+                    spec.env(name, path.clone());
+                }
+            }
+        }
+    }
+    if test && cross {
+        let runner = if context.target.id == "linux-x86_64-musl" {
+            toolchain::check_tool("qemu-x86_64", None, None).path
+        } else if wasi {
+            toolchain::check_tool("wasmtime", None, None).path
+        } else {
+            None
+        };
+        if let Some(runner) = runner {
+            spec.env(
+                format!(
+                    "CARGO_TARGET_{}_RUNNER",
+                    context
+                        .target
+                        .rust_triple
+                        .replace(['-', '.'], "_")
+                        .to_uppercase()
+                ),
+                runner,
+            );
+        }
+    }
+    if context.target.os == "windows"
+        && let Some(path) = write_windows_binutils(context)?
+    {
+        let current = std::env::var("PATH").unwrap_or_default();
+        let joined = std::env::join_paths(
+            std::iter::once(std::path::PathBuf::from(&path)).chain(std::env::split_paths(&current)),
+        )
+        .context("cannot construct PATH for Windows cross-tools")?;
+        spec.env("PATH", joined.to_string_lossy().to_string());
+    }
+    if context.target.os == "windows" {
+        let epoch = std::env::var("SOURCE_DATE_EPOCH").unwrap_or_else(|_| "0".to_string());
+        spec.env("SOURCE_DATE_EPOCH", epoch);
+    }
+    if context.root.join("Cargo.lock").exists() {
+        spec.arg("--locked");
+    }
+    spec.env("CARGO_TERM_COLOR", "never");
+    Ok((spec, build_std))
+}
 
 impl Adapter for CargoAdapter {
     fn name(&self) -> &'static str {
@@ -56,107 +204,8 @@ impl Adapter for CargoAdapter {
     fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
         let cross = context.target.id != target::host_id();
         let wasi = context.target.os == "wasi";
-        let cargo = toolchain::check_tool("cargo", None, None);
-        let Some(cargo_path) = cargo.path else {
-            bail!("cargo not found; install a Rust toolchain");
-        };
-
-        fs::create_dir_all(context.work_dir)
-            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
-
-        let std_installed = !cross || toolchain::rust_std_installed(context.target.rust_triple);
-        let build_std = cross && !std_installed;
-        if build_std && !toolchain::rust_src_installed() {
-            bail!(
-                "Rust std for `{}` is not installed and rust-src is missing; install the target std or rust-src",
-                context.target.rust_triple
-            );
-        }
-        if cross
-            && context.target.os == "windows"
-            && context.target.arch == "aarch64"
-            && toolchain::find_llvm_mingw(context.target.arch).is_none()
-        {
-            bail!(
-                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; install LLVM-MinGW or set LLVM_MINGW_DIR (zig cc provides a MinGW-gnu link instead)"
-            );
-        }
-        if cross
-            && context.target.os == "android"
-            && toolchain::android_ndk_lib_dir(context.target).is_none()
-        {
-            bail!(
-                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs): set ANDROID_NDK_HOME or install the NDK under $ANDROID_SDK_ROOT/ndk, or run OmniBuild on Android (Termux) instead"
-            );
-        }
-        if build_std && wasi {
-            // Fail fast instead of compiling std for minutes and dying
-            // in rust-lld: a build-std sysroot has no WASI crt1/libc.a.
-            bail!(
-                "Rust std for `{}` is not installed and `-Z build-std` cannot link WASI binaries (no crt1-command.o/libc.a in a build-std sysroot); install the target std with `rustup target add {}`",
-                context.target.rust_triple,
-                context.target.rust_triple
-            );
-        }
-
+        let (mut spec, build_std) = cargo_command(context, false)?;
         let release = context.mode != "debug";
-        let mut spec = CommandSpec::new(PathBuf::from(cargo_path), context.root);
-        spec.arg("build");
-        if release {
-            spec.arg("--release");
-        }
-        if cross {
-            spec.arg("--target");
-            spec.arg(context.target.rust_triple);
-        }
-        if build_std {
-            spec.arg("-Z");
-            spec.arg("build-std=std,panic_abort");
-            spec.env("RUSTC_BOOTSTRAP", "1");
-        }
-        if cross && !wasi {
-            let linker = write_cross_linker(context)?;
-            spec.env(cargo_linker_env(context.target.rust_triple), linker);
-            if context.target.abi == "musl" {
-                let flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-                spec.env(
-                    "RUSTFLAGS",
-                    format!("{} -C link-self-contained=no", flags).trim(),
-                );
-            }
-        }
-        // Issue #3: export per-target CC/CXX/AR (zig cc/c++/ar wrappers) so
-        // cc-rs C dependencies cross-compile instead of looking for a
-        // host-prefixed mingw gcc that does not exist. For WASI, zig is
-        // optional (pure-Rust WASI builds must not regress).
-        if cross && let Some(tools) = write_cargo_cross_tools(context, !wasi)? {
-            for (tool, path) in [("CC", &tools.cc), ("CXX", &tools.cxx), ("AR", &tools.ar)] {
-                for name in cc_env_names(context.target.rust_triple, tool) {
-                    if std::env::var_os(&name).is_none() {
-                        spec.env(name, path.clone());
-                    }
-                }
-            }
-        }
-        if context.target.os == "windows"
-            && let Some(path) = write_windows_binutils(context)?
-        {
-            let current = std::env::var("PATH").unwrap_or_default();
-            let joined = std::env::join_paths(
-                std::iter::once(std::path::PathBuf::from(&path))
-                    .chain(std::env::split_paths(&current)),
-            )
-            .context("cannot construct PATH for Windows cross-tools")?;
-            spec.env("PATH", joined.to_string_lossy().to_string());
-        }
-        if context.target.os == "windows" {
-            let epoch = std::env::var("SOURCE_DATE_EPOCH").unwrap_or_else(|_| "0".to_string());
-            spec.env("SOURCE_DATE_EPOCH", epoch);
-        }
-        if context.root.join("Cargo.lock").exists() {
-            spec.arg("--locked");
-        }
-        spec.env("CARGO_TERM_COLOR", "never");
         spec.timeout(context.timeout);
 
         let log_path = context.work_dir.join("build.log");
@@ -228,6 +277,24 @@ impl Adapter for CargoAdapter {
             commands,
             toolchain: versions,
         })
+    }
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        let cross = context.target.id != target::host_id();
+        if cross {
+            let runner_available = if context.target.id == "linux-x86_64-musl" {
+                toolchain::check_tool("qemu-x86_64", None, None).available
+            } else if context.target.os == "wasi" {
+                toolchain::check_tool("wasmtime", None, None).available
+            } else {
+                false
+            };
+            if !runner_available {
+                return Ok(None);
+            }
+        }
+        let (mut spec, _) = cargo_command(context, true)?;
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
     }
 }
 
@@ -349,6 +416,31 @@ impl Adapter for CMakeAdapter {
             commands: vec![configure_output, build_output],
             toolchain: versions,
         })
+    }
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        if context.target.id != target::host_id() {
+            // ctest cross runs need an emulator/setup this adapter does
+            // not configure; only native test suites are supported.
+            return Ok(None);
+        }
+        let ctest = toolchain::check_tool("ctest", None, Some(&toolchain::install_hint("cmake")));
+        let Some(ctest_path) = ctest.path else {
+            bail!("ctest not found; install CMake to run the test suite");
+        };
+        let mut spec = CommandSpec::new(PathBuf::from(ctest_path), context.root);
+        spec.arg("--test-dir");
+        spec.arg(context.work_dir.join("build").display().to_string());
+        spec.arg("--output-on-failure");
+        if cfg!(windows) {
+            spec.arg("--build-config");
+            spec.arg(if context.mode == "debug" {
+                "Debug"
+            } else {
+                "Release"
+            });
+        }
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
     }
 }
 
@@ -485,6 +577,675 @@ fn find_cmake_artifact(dir: &Path, name: &str) -> Result<PathBuf> {
             dir.display()
         )
     })
+}
+
+pub(crate) fn go_os_arch(spec: &TargetSpec) -> Result<(&'static str, &'static str)> {
+    let goos = match spec.os {
+        "linux" => "linux",
+        "windows" => "windows",
+        "macos" => "darwin",
+        "android" => "android",
+        "wasi" => "wasip1",
+        other => bail!("Go cross-build for OS `{other}` is not supported"),
+    };
+    let goarch = match spec.arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "riscv64" => "riscv64",
+        "wasm32" => "wasm",
+        "arm" => "arm",
+        other => bail!("Go cross-build for architecture `{other}` is not supported"),
+    };
+    Ok((goos, goarch))
+}
+
+impl Adapter for GoAdapter {
+    fn name(&self) -> &'static str {
+        "go"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        let go = toolchain::check_tool("go", None, Some(&toolchain::install_hint("go")));
+        let Some(go_path) = go.path else {
+            bail!("go not found; install the Go toolchain");
+        };
+        let (goos, goarch) = go_os_arch(context.target)?;
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let artifact_name = if context.target.os == "windows" {
+            format!("{}.exe", context.project.name)
+        } else {
+            context.project.name.clone()
+        };
+        let destination = context.work_dir.join(&artifact_name);
+        let mut spec = CommandSpec::new(PathBuf::from(go_path), context.root);
+        spec.arg("build");
+        spec.arg("-trimpath");
+        spec.arg("-o");
+        spec.arg(destination.display().to_string());
+        spec.arg(".");
+        spec.env("GOOS", goos);
+        spec.env("GOARCH", goarch);
+        spec.env("CGO_ENABLED", "0");
+        spec.timeout(context.timeout);
+        let log_path = context.work_dir.join("build.log");
+        let command = exec::run(&spec, &log_path)?;
+        if !command.success {
+            bail!(
+                "go build failed{}; see {}",
+                if command.timed_out {
+                    " (timed out)"
+                } else {
+                    ""
+                },
+                log_path.display()
+            );
+        }
+        if !destination.is_file() {
+            bail!(
+                "go build reported success but no artifact exists at {}",
+                destination.display()
+            );
+        }
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of("go", &["version"]) {
+            versions.insert("go".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands: vec![command],
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        if context.target.id != target::host_id() {
+            // Cross test binaries cannot run without an emulator/runner.
+            return Ok(None);
+        }
+        let go = toolchain::check_tool("go", None, Some(&toolchain::install_hint("go")));
+        let Some(go_path) = go.path else {
+            bail!("go not found; install the Go toolchain");
+        };
+        let (goos, goarch) = go_os_arch(context.target)?;
+        let mut spec = CommandSpec::new(PathBuf::from(go_path), context.root);
+        spec.arg("test");
+        spec.arg("./...");
+        spec.env("GOOS", goos);
+        spec.env("GOARCH", goarch);
+        spec.env("CGO_ENABLED", "0");
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
+}
+
+fn exec_checked(spec: &CommandSpec, log_path: &Path, what: &str) -> Result<CommandOutput> {
+    let command = exec::run(spec, log_path)?;
+    if !command.success {
+        bail!(
+            "{what} failed{}; see {}",
+            if command.timed_out {
+                " (timed out)"
+            } else {
+                ""
+            },
+            log_path.display()
+        );
+    }
+    Ok(command)
+}
+
+fn copy_to_work_dir(context: &BuildContext<'_>, src: &Path) -> Result<PathBuf> {
+    let file_name = src
+        .file_name()
+        .ok_or_else(|| anyhow!("artifact {} has no file name", src.display()))?;
+    let destination = context.work_dir.join(file_name);
+    fs::copy(src, &destination).with_context(|| {
+        format!(
+            "cannot copy artifact {} to {}",
+            src.display(),
+            destination.display()
+        )
+    })?;
+    Ok(destination)
+}
+
+fn maven_program(context: &BuildContext<'_>) -> Result<PathBuf> {
+    let wrapper = context.root.join("mvnw");
+    if wrapper.is_file() {
+        return Ok(wrapper);
+    }
+    toolchain::check_tool("mvn", None, Some(&toolchain::install_hint("maven")))
+        .path
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow!("mvn not found; install Maven (or commit mvnw)"))
+}
+
+fn gradle_program(context: &BuildContext<'_>) -> Result<PathBuf> {
+    let wrapper = context.root.join("gradlew");
+    if wrapper.is_file() {
+        return Ok(wrapper);
+    }
+    toolchain::check_tool("gradle", None, Some(&toolchain::install_hint("gradle")))
+        .path
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow!("gradle not found; install Gradle (or commit gradlew)"))
+}
+
+fn find_jar_artifact(dir: &Path) -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string();
+            if path.is_file()
+                && name.ends_with(".jar")
+                && !name.ends_with("-sources.jar")
+                && !name.ends_with("-javadoc.jar")
+            {
+                candidates.push(path);
+            }
+        }
+    }
+    candidates.sort();
+    // Prefer a fat/shadow jar when the build produced one.
+    if let Some(fat) = candidates.iter().find(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with("-all.jar"))
+    }) {
+        return Ok(fat.clone());
+    }
+    candidates
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no jar artifact found under {}", dir.display()))
+}
+
+impl Adapter for MavenAdapter {
+    fn name(&self) -> &'static str {
+        "maven"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        let program = maven_program(context)?;
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let mut spec = CommandSpec::new(program.clone(), context.root);
+        spec.arg("-B");
+        spec.arg("-DskipTests");
+        spec.arg("package");
+        spec.timeout(context.timeout);
+        let log_path = context.work_dir.join("build.log");
+        let command = exec_checked(&spec, &log_path, "mvn package")?;
+        let artifact_src = find_jar_artifact(&context.root.join("target"))?;
+        let destination = copy_to_work_dir(context, &artifact_src)?;
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of(&program.display().to_string(), &["--version"])
+        {
+            versions.insert("maven".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands: vec![command],
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        let program = maven_program(context)?;
+        let mut spec = CommandSpec::new(program, context.root);
+        spec.arg("-B");
+        spec.arg("test");
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
+}
+
+impl Adapter for GradleAdapter {
+    fn name(&self) -> &'static str {
+        "gradle"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        let program = gradle_program(context)?;
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let mut spec = CommandSpec::new(program.clone(), context.root);
+        spec.arg("build");
+        spec.arg("-x");
+        spec.arg("test");
+        spec.arg("--console=plain");
+        spec.timeout(context.timeout);
+        let log_path = context.work_dir.join("build.log");
+        let command = exec_checked(&spec, &log_path, "gradle build")?;
+        let artifact_src = find_jar_artifact(&context.root.join("build/libs"))?;
+        let destination = copy_to_work_dir(context, &artifact_src)?;
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of(&program.display().to_string(), &["--version"])
+        {
+            versions.insert("gradle".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands: vec![command],
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        let program = gradle_program(context)?;
+        let mut spec = CommandSpec::new(program, context.root);
+        spec.arg("test");
+        spec.arg("--console=plain");
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
+}
+
+impl Adapter for SwiftAdapter {
+    fn name(&self) -> &'static str {
+        "swift"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        if context.target.id != target::host_id() {
+            bail!(
+                "Swift cross-builds need an explicit SDK (--swift-sdk); only native Swift builds are supported"
+            );
+        }
+        let swift = toolchain::check_tool("swift", None, Some(&toolchain::install_hint("swift")));
+        let Some(swift_path) = swift.path else {
+            bail!("swift not found; install a Swift toolchain");
+        };
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let configuration = if context.mode == "debug" {
+            "debug"
+        } else {
+            "release"
+        };
+        let mut spec = CommandSpec::new(PathBuf::from(swift_path), context.root);
+        spec.arg("build");
+        spec.arg("-c");
+        spec.arg(configuration);
+        spec.timeout(context.timeout);
+        let log_path = context.work_dir.join("build.log");
+        let command = exec_checked(&spec, &log_path, "swift build")?;
+        let build_dir = context.root.join(".build").join(configuration);
+        let preferred = build_dir.join(&context.project.name);
+        let artifact_src = if preferred.is_file() {
+            preferred
+        } else {
+            find_swift_executable(&build_dir)?
+        };
+        let destination = copy_to_work_dir(context, &artifact_src)?;
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of("swift", &["--version"]) {
+            versions.insert("swift".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands: vec![command],
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        if context.target.id != target::host_id() {
+            return Ok(None);
+        }
+        let swift = toolchain::check_tool("swift", None, Some(&toolchain::install_hint("swift")));
+        let Some(swift_path) = swift.path else {
+            bail!("swift not found; install a Swift toolchain");
+        };
+        let mut spec = CommandSpec::new(PathBuf::from(swift_path), context.root);
+        spec.arg("test");
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
+}
+
+fn find_swift_executable(dir: &Path) -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(md) = entry.metadata()
+                    && md.permissions().mode() & 0o111 == 0
+                {
+                    continue;
+                }
+            }
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no Swift executable artifact found under {}", dir.display()))
+}
+
+pub(crate) fn dotnet_rid(spec: &TargetSpec) -> Result<&'static str> {
+    match (spec.os, spec.arch) {
+        ("linux", "x86_64") => Ok("linux-x64"),
+        ("linux", "aarch64") => Ok("linux-arm64"),
+        ("windows", "x86_64") => Ok("win-x64"),
+        ("windows", "aarch64") => Ok("win-arm64"),
+        ("macos", "aarch64") => Ok("osx-arm64"),
+        ("macos", "x86_64") => Ok("osx-x64"),
+        _ => bail!(
+            "dotnet publish for `{}` needs a supported runtime identifier (linux/windows/macos x64/arm64)",
+            spec.id
+        ),
+    }
+}
+
+fn dotnet_project_file(root: &Path) -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(root).with_context(|| format!("cannot read {}", root.display()))? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if path.is_file() && (name.ends_with(".csproj") || name.ends_with(".sln")) {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no .csproj or .sln found under {}", root.display()))
+}
+
+impl Adapter for DotnetAdapter {
+    fn name(&self) -> &'static str {
+        "dotnet"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        let dotnet =
+            toolchain::check_tool("dotnet", None, Some(&toolchain::install_hint("dotnet")));
+        let Some(dotnet_path) = dotnet.path else {
+            bail!("dotnet not found; install the .NET SDK");
+        };
+        let rid = dotnet_rid(context.target)?;
+        let project = dotnet_project_file(context.root)?;
+        let stem = project
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&context.project.name)
+            .to_string();
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let publish_dir = context.work_dir.join("publish");
+        let configuration = if context.mode == "debug" {
+            "Debug"
+        } else {
+            "Release"
+        };
+        let mut spec = CommandSpec::new(PathBuf::from(dotnet_path), context.root);
+        spec.arg("publish");
+        spec.arg(project.display().to_string());
+        spec.arg("-c");
+        spec.arg(configuration);
+        spec.arg("-r");
+        spec.arg(rid);
+        // Self-contained single-file: the artifact must run standalone
+        // (a framework-dependent apphost dies without its dll/config).
+        spec.arg("--self-contained");
+        spec.arg("true");
+        spec.arg("-p:PublishSingleFile=true");
+        spec.arg("-o");
+        spec.arg(publish_dir.display().to_string());
+        spec.timeout(context.timeout);
+        let log_path = context.work_dir.join("build.log");
+        let command = exec_checked(&spec, &log_path, "dotnet publish")?;
+        let apphost_name = if context.target.os == "windows" {
+            format!("{stem}.exe")
+        } else {
+            stem.clone()
+        };
+        let apphost = publish_dir.join(&apphost_name);
+        let artifact_src = if apphost.is_file() {
+            apphost
+        } else {
+            publish_dir.join(format!("{stem}.dll"))
+        };
+        if !artifact_src.is_file() {
+            bail!(
+                "dotnet publish reported success but no apphost/dll exists at {}",
+                artifact_src.display()
+            );
+        }
+        let destination = copy_to_work_dir(context, &artifact_src)?;
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of("dotnet", &["--version"]) {
+            versions.insert("dotnet".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands: vec![command],
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        if context.target.id != target::host_id() {
+            return Ok(None);
+        }
+        let dotnet =
+            toolchain::check_tool("dotnet", None, Some(&toolchain::install_hint("dotnet")));
+        let Some(dotnet_path) = dotnet.path else {
+            bail!("dotnet not found; install the .NET SDK");
+        };
+        let project = dotnet_project_file(context.root)?;
+        let mut spec = CommandSpec::new(PathBuf::from(dotnet_path), context.root);
+        spec.arg("test");
+        spec.arg(project.display().to_string());
+        spec.arg("-c");
+        spec.arg(if context.mode == "debug" {
+            "Debug"
+        } else {
+            "Release"
+        });
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
+}
+
+fn package_json_script(root: &Path, script: &str) -> bool {
+    let Ok(text) = fs::read_to_string(root.join("package.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    value.get("scripts").and_then(|s| s.get(script)).is_some()
+}
+
+impl Adapter for NpmAdapter {
+    fn name(&self) -> &'static str {
+        "npm"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        let npm = toolchain::check_tool("npm", None, Some(&toolchain::install_hint("npm")));
+        let Some(npm_path) = npm.path else {
+            bail!("npm not found; install Node.js");
+        };
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let mut commands = Vec::new();
+        let mut install = CommandSpec::new(PathBuf::from(&npm_path), context.root);
+        if context.root.join("package-lock.json").is_file() {
+            install.arg("ci");
+        } else {
+            install.arg("install");
+        }
+        install.timeout(context.timeout);
+        let install_log = context.work_dir.join("npm-install.log");
+        commands.push(exec_checked(&install, &install_log, "npm install")?);
+        if package_json_script(context.root, "build") {
+            let mut build = CommandSpec::new(PathBuf::from(&npm_path), context.root);
+            build.arg("run");
+            build.arg("build");
+            build.timeout(context.timeout);
+            let build_log = context.work_dir.join("build.log");
+            commands.push(exec_checked(&build, &build_log, "npm run build")?);
+        }
+        let mut pack = CommandSpec::new(PathBuf::from(&npm_path), context.root);
+        pack.arg("pack");
+        pack.arg("--pack-destination");
+        pack.arg(context.work_dir.display().to_string());
+        pack.timeout(context.timeout);
+        let pack_log = context.work_dir.join("npm-pack.log");
+        commands.push(exec_checked(&pack, &pack_log, "npm pack")?);
+        let mut tarballs: Vec<PathBuf> = fs::read_dir(context.work_dir)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e == "tgz" || e == "tar.gz")
+                    || p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".tgz"))
+            })
+            .collect();
+        tarballs.sort();
+        let destination = tarballs.into_iter().next().ok_or_else(|| {
+            anyhow!(
+                "npm pack reported success but no tarball exists in {}",
+                context.work_dir.display()
+            )
+        })?;
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of("npm", &["--version"]) {
+            versions.insert("npm".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands,
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        if !package_json_script(context.root, "test") {
+            return Ok(None);
+        }
+        let npm = toolchain::check_tool("npm", None, Some(&toolchain::install_hint("npm")));
+        let Some(npm_path) = npm.path else {
+            bail!("npm not found; install Node.js");
+        };
+        let mut spec = CommandSpec::new(PathBuf::from(npm_path), context.root);
+        spec.arg("test");
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
+}
+
+impl Adapter for PythonAdapter {
+    fn name(&self) -> &'static str {
+        "python"
+    }
+
+    fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
+        let python =
+            toolchain::check_tool("python3", None, Some(&toolchain::install_hint("python3")));
+        let Some(python_path) = python.path else {
+            bail!("python3 not found; install Python 3");
+        };
+        fs::create_dir_all(context.work_dir)
+            .with_context(|| format!("cannot create {}", context.work_dir.display()))?;
+        let wheel_dir = context.work_dir.join("wheelhouse");
+        fs::create_dir_all(&wheel_dir)?;
+        let mut spec = CommandSpec::new(PathBuf::from(python_path), context.root);
+        spec.arg("-m");
+        spec.arg("pip");
+        spec.arg("wheel");
+        spec.arg(".");
+        spec.arg("-w");
+        spec.arg(wheel_dir.display().to_string());
+        spec.arg("--no-deps");
+        spec.timeout(context.timeout);
+        let log_path = context.work_dir.join("build.log");
+        let command = exec_checked(&spec, &log_path, "pip wheel")?;
+        let mut wheels: Vec<PathBuf> = fs::read_dir(&wheel_dir)?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e == "whl")
+            })
+            .collect();
+        wheels.sort();
+        let wheel_src = wheels.into_iter().next().ok_or_else(|| {
+            anyhow!(
+                "pip wheel reported success but no wheel exists in {}",
+                wheel_dir.display()
+            )
+        })?;
+        let destination = copy_to_work_dir(context, &wheel_src)?;
+        let mut versions = BTreeMap::new();
+        if let Some(version) = toolchain::version_of("python3", &["--version"]) {
+            versions.insert("python3".to_string(), version);
+        }
+        Ok(BuildResult {
+            artifact: destination,
+            commands: vec![command],
+            toolchain: versions,
+        })
+    }
+
+    fn test_command(&self, context: &BuildContext<'_>) -> Result<Option<CommandSpec>> {
+        let python =
+            toolchain::check_tool("python3", None, Some(&toolchain::install_hint("python3")));
+        let Some(python_path) = python.path else {
+            bail!("python3 not found; install Python 3");
+        };
+        let pytest_ok = std::process::Command::new(&python_path)
+            .args(["-m", "pytest", "--version"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        let mut spec = CommandSpec::new(PathBuf::from(python_path), context.root);
+        if pytest_ok {
+            spec.arg("-m");
+            spec.arg("pytest");
+            spec.arg("-q");
+        } else {
+            spec.arg("-m");
+            spec.arg("unittest");
+            spec.arg("discover");
+            spec.arg("-s");
+            spec.arg(".");
+            spec.arg("-p");
+            spec.arg("test_*.py");
+            spec.arg("-t");
+            spec.arg(".");
+        }
+        spec.timeout(context.timeout);
+        Ok(Some(spec))
+    }
 }
 
 impl Adapter for FlintAdapter {
@@ -2431,6 +3192,22 @@ mod tests {
         ];
         assert_eq!(got, expected.iter().map(|s| s.as_str()).collect::<Vec<_>>());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn go_os_arch_mapping_covers_registry_targets() {
+        for (id, goos, goarch) in [
+            ("linux-x86_64", "linux", "amd64"),
+            ("windows-x86_64", "windows", "amd64"),
+            ("windows-arm64", "windows", "arm64"),
+            ("macos-arm64", "darwin", "arm64"),
+            ("android-arm64", "android", "arm64"),
+            ("wasm32-wasi", "wasip1", "wasm"),
+            ("linux-riscv64", "linux", "riscv64"),
+        ] {
+            let spec = target::by_id(id).unwrap();
+            assert_eq!(go_os_arch(spec).unwrap(), (goos, goarch), "{id}");
+        }
     }
 
     #[test]

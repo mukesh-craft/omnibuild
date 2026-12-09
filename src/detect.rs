@@ -170,6 +170,33 @@ pub fn detect(source: &Path, max_depth: usize) -> Result<DetectionReport> {
                     vec![rel(&source, path)],
                 );
             }
+            "pyproject.toml" => {
+                let name = pyproject_name(path).unwrap_or_else(|| dir_name(dir));
+                add(
+                    &mut found,
+                    &mut seen,
+                    dir,
+                    &source,
+                    name,
+                    "Python",
+                    "Python",
+                    Some(path),
+                    vec![rel(&source, path)],
+                );
+            }
+            "setup.py" => {
+                add(
+                    &mut found,
+                    &mut seen,
+                    dir,
+                    &source,
+                    dir_name(dir),
+                    "Python",
+                    "Python",
+                    Some(path),
+                    vec![rel(&source, path)],
+                );
+            }
             "Package.swift" => {
                 add(
                     &mut found,
@@ -515,6 +542,28 @@ fn cmake_name(path: &Path) -> Option<String> {
                     .next()
                     .unwrap_or(""),
             );
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+fn pyproject_name(path: &Path) -> Option<String> {
+    let text = read(path)?;
+    let mut in_project = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_project = line == "[project]";
+            continue;
+        }
+        if in_project
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "name"
+        {
+            let name = unquote(value);
             if !name.is_empty() {
                 return Some(name);
             }

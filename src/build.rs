@@ -48,6 +48,7 @@ pub struct TargetResult {
     pub checks: Vec<VerificationCheck>,
     pub commands: Vec<CommandRecord>,
     pub run: Option<CommandRecord>,
+    pub test_run: Option<CommandRecord>,
     pub toolchain: BTreeMap<String, String>,
     pub cache: Option<CacheRecord>,
     pub error: Option<String>,
@@ -99,8 +100,12 @@ pub fn run(
     let mut release_targets = Vec::new();
 
     for spec in targets {
-        let readiness =
-            plan::target_readiness_for_project(spec, &primary.build_system, needs_pkg_config);
+        let readiness = plan::target_readiness_for_project(
+            spec,
+            &primary.build_system,
+            needs_pkg_config,
+            &project_root,
+        );
         if readiness.status != ReadinessStatus::Ready {
             results.push(skipped_result(
                 spec,
@@ -194,7 +199,12 @@ pub fn run(
 
                 let mut run_record = None;
                 if status == "success" && config.verification.should_run_artifact() {
-                    match runtime_command(spec, &artifact_path, &project_root) {
+                    let runtime = if inspection.artifact.format == "Archive" {
+                        None
+                    } else {
+                        runtime_command(spec, &artifact_path, &project_root)
+                    };
+                    match runtime {
                         Some(mut run_spec) => {
                             run_spec.timeout(timeout);
                             let run_log = work_dir.join("run.log");
@@ -257,6 +267,75 @@ pub fn run(
                     }
                 }
 
+                let mut test_record = None;
+                if status == "success" && config.verification.run_project_tests {
+                    match adapter.test_command(&context) {
+                        Ok(Some(mut test_spec)) => {
+                            test_spec.timeout(timeout);
+                            let test_log = work_dir.join("test-suite.log");
+                            match exec::run(&test_spec, &test_log) {
+                                Ok(output) => {
+                                    let passed = output.success;
+                                    checks.push(VerificationCheck {
+                                        name: "project test suite".to_string(),
+                                        passed,
+                                        detail: format!("exited with code {:?}", output.exit_code),
+                                    });
+                                    test_record = Some(CommandRecord::from(&output));
+                                    if passed {
+                                        level = "tested";
+                                    } else {
+                                        status = "failed";
+                                        error = Some(format!(
+                                            "project test suite failed with code {:?} (artifact kept in manifest; level={level})",
+                                            output.exit_code
+                                        ));
+                                    }
+                                }
+                                Err(test_error) => {
+                                    status = "failed";
+                                    error = Some(format!(
+                                        "could not run project test suite: {test_error:#} (artifact kept in manifest; level={level})"
+                                    ));
+                                    checks.push(VerificationCheck {
+                                        name: "project test suite".to_string(),
+                                        passed: false,
+                                        detail: format!(
+                                            "could not run project test suite: {test_error:#}"
+                                        ),
+                                    });
+                                    test_record = Some(failed_spawn_record(&test_spec, &test_log));
+                                }
+                            }
+                        }
+                        Ok(None) => {
+                            status = "failed";
+                            error = Some(format!(
+                                "project test suite requested but no test runner is available for the `{}` adapter on target `{}` (artifact kept in manifest; level={level})",
+                                adapter.name(),
+                                spec.id
+                            ));
+                            checks.push(VerificationCheck {
+                                name: "project test suite".to_string(),
+                                passed: false,
+                                detail: "no test runner available for this adapter/target"
+                                    .to_string(),
+                            });
+                        }
+                        Err(test_error) => {
+                            status = "failed";
+                            error = Some(format!(
+                                "could not run project test suite: {test_error:#} (artifact kept in manifest; level={level})"
+                            ));
+                            checks.push(VerificationCheck {
+                                name: "project test suite".to_string(),
+                                passed: false,
+                                detail: format!("could not run project test suite: {test_error:#}"),
+                            });
+                        }
+                    }
+                }
+
                 if status == "success"
                     && !from_cache
                     && let Some(key) = &cache_key
@@ -287,6 +366,7 @@ pub fn run(
                     checks,
                     commands: built.commands.iter().map(CommandRecord::from).collect(),
                     run: run_record,
+                    test_run: test_record,
                     toolchain: built.toolchain.clone(),
                     cache: cache_record.clone(),
                     error,
@@ -302,6 +382,7 @@ pub fn run(
                 checks: Vec::new(),
                 commands: Vec::new(),
                 run: None,
+                test_run: None,
                 toolchain: BTreeMap::new(),
                 cache: cache_record.clone(),
                 error: Some(format!("{build_error:#}")),
@@ -325,6 +406,7 @@ pub fn run(
             artifact: result.artifact.clone(),
             commands: result.commands.clone(),
             run: result.run.clone(),
+            test_run: result.test_run.clone(),
             cache: result.cache.clone(),
             error: result.error.clone(),
             generated_at_unix: generated_at,
@@ -457,6 +539,7 @@ fn skipped_result(spec: &TargetSpec, reason: String, adapter: &str) -> TargetRes
         checks: Vec::new(),
         commands: Vec::new(),
         run: None,
+        test_run: None,
         toolchain: BTreeMap::new(),
         cache: None,
         error: Some(reason),
@@ -512,8 +595,9 @@ mod tests {
         let absolute = absolutize_path(Path::new("src-tauri/dist/app/linux-x86_64/app"));
         assert!(absolute.is_absolute(), "{absolute:?} should be absolute");
         assert!(absolute.ends_with("src-tauri/dist/app/linux-x86_64/app"));
-        let already = absolutize_path(Path::new("/tmp/app"));
-        assert_eq!(already, PathBuf::from("/tmp/app"));
+        let already_abs = std::env::temp_dir().join("omnibuild-abs-test");
+        let already = absolutize_path(&already_abs);
+        assert_eq!(already, already_abs);
     }
 
     #[test]

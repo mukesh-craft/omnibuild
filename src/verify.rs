@@ -92,11 +92,31 @@ pub fn inspect(path: &Path, target: &TargetSpec) -> Result<Inspection> {
             });
         }
         Err(error) => {
-            checks.push(VerificationCheck {
-                name: "parse object file".to_string(),
-                passed: false,
-                detail: error.to_string(),
-            });
+            // Archive artifacts (jar/war/wheel/tarball) are not native
+            // binaries: accept a recognisable zip/gzip container and let
+            // the smoke-run skip them (build.rs never executes archives).
+            let is_zip = data.starts_with(b"PK\x03\x04") || data.starts_with(b"PK\x05\x06");
+            let is_gzip = data.starts_with(&[0x1f, 0x8b]);
+            if is_zip || is_gzip {
+                artifact.format = "Archive".to_string();
+                artifact.architecture = "any".to_string();
+                artifact.kind = "archive".to_string();
+                checks.push(VerificationCheck {
+                    name: "archive format".to_string(),
+                    passed: true,
+                    detail: if is_zip {
+                        "zip archive".to_string()
+                    } else {
+                        "gzip archive".to_string()
+                    },
+                });
+            } else {
+                checks.push(VerificationCheck {
+                    name: "parse object file".to_string(),
+                    passed: false,
+                    detail: error.to_string(),
+                });
+            }
         }
     }
 
@@ -177,6 +197,27 @@ mod tests {
         assert!(!inspection.passed());
         assert_eq!(inspection.artifact.format, "unknown");
         assert!(!inspection.artifact.sha256.is_empty());
+    }
+
+    #[test]
+    fn archive_artifacts_pass_with_archive_format() {
+        let base = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp")
+            });
+        fs::create_dir_all(&base).unwrap();
+        let target = target::by_id("linux-x86_64").unwrap();
+        for (name, bytes) in [
+            ("zip", b"PK\x03\x04rest-of-zip".as_slice()),
+            ("gzip", b"\x1f\x8brest-of-gzip".as_slice()),
+        ] {
+            let path = base.join(format!("artifact-{name}-{}", std::process::id()));
+            fs::write(&path, bytes).unwrap();
+            let inspection = inspect(&path, target).unwrap();
+            assert!(inspection.passed(), "{name}: {:?}", inspection.checks);
+            assert_eq!(inspection.artifact.format, "Archive");
+        }
     }
 
     #[test]
