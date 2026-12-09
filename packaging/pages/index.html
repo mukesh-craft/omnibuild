@@ -4,286 +4,560 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OmniBuild — a build orchestrator that proves “built” vs “works”</title>
-<meta name="description" content="Local-first build orchestrator and artifact verifier. Detects Cargo/CMake/Flint/Go/Maven/Gradle/Swift/.NET/npm/Python projects, plans honestly, builds across targets with Zig/NDK/LLVM-MinGW, inspects and executes artifacts, records tested verification, and packages releases with checksums.">
+<meta name="description" content="Local-first build orchestrator and artifact verifier. Detects Cargo/CMake/Flint/Go/Maven/Gradle/Swift/.NET/npm/Python projects, plans honestly, builds across targets with Zig, NDK and LLVM-MinGW, inspects and executes artifacts, records tested verification, and packages releases with checksums.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23ff4d24'/%3E%3Cpath d='M50 18l26 15v34L50 82l-26-15V33z' fill='none' stroke='white' stroke-width='7'/%3E%3C/svg%3E">
 <style>
 :root{
-  --bg:#0b1220; --panel:#111a2e; --panel2:#0f1729; --line:#22304d;
-  --text:#e6eefc; --muted:#9db1cf; --cyan:#38bdf8; --green:#34d399;
-  --amber:#fbbf24; --violet:#a78bfa; --radius:14px;
+  --bg:#0b0b0c;
+  --window:#171719;
+  --sidebar:#1d1d20;
+  --panel:rgba(255,255,255,.045);
+  --panel2:rgba(255,255,255,.07);
+  --well:#101012;
+  --label:#f4f4f0;
+  --secondary:#a7a7a1;
+  --tertiary:#8a8a85;
+  --hair:rgba(255,255,255,.09);
+  --hair2:rgba(255,255,255,.19);
+  --accent:#ff4d24;
+  --accent-hi:#ff6a3d;
+  --green:#34c759;
+  --green-soft:#4cd07d;
+  --amber:#ff9f0a;
+  --sky:#64d2ff;
+  --red:#ff453a;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
-a{color:var(--cyan);text-decoration:none}
-a:hover{text-decoration:underline}
-.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
-header.top{border-bottom:1px solid var(--line);background:rgba(11,18,32,.92);position:sticky;top:0;z-index:10;backdrop-filter:blur(6px)}
-nav{display:flex;align-items:center;gap:18px;padding:12px 0;flex-wrap:wrap}
-.logo{font-weight:800;font-size:1.15rem;color:var(--text)}
-.logo .dot{color:var(--green)}
-nav .links{margin-left:auto;display:flex;gap:16px;flex-wrap:wrap;font-size:.95rem}
-nav .links a{color:var(--muted)}
-nav .links a:hover{color:var(--text);text-decoration:none}
-.hero{padding:64px 0 28px;text-align:left}
-.hero h1{font-size:2.6rem;line-height:1.15;margin:0 0 14px;max-width:780px}
-.hero h1 .accent{color:var(--cyan)}
-.hero p.lede{font-size:1.2rem;color:var(--muted);max-width:760px;margin:0 0 20px}
-.badges{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px}
-.badges img{height:22px}
-.cta{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
-.btn{display:inline-block;padding:11px 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-weight:600;cursor:pointer;font-size:1rem}
-.btn.primary{background:var(--cyan);border-color:var(--cyan);color:#06202e}
-.btn:hover{text-decoration:none;filter:brightness(1.12)}
-.btn:focus-visible,a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
-section{padding:34px 0}
-h2{font-size:1.7rem;margin:0 0 8px}
-.sub{color:var(--muted);margin:0 0 22px;max-width:820px}
-.term{background:#05080f;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45)}
-.term-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
-.tdot{width:11px;height:11px;border-radius:50%}
-.term-bar .title{color:var(--muted);font-size:.85rem;margin-left:6px}
-.term-controls{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
-.chip{border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:999px;padding:5px 12px;font-size:.85rem;cursor:pointer}
-.chip[aria-pressed="true"]{background:var(--cyan);color:#06202e;border-color:var(--cyan);font-weight:700}
-.term-body{padding:18px 18px 22px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92rem;min-height:250px;white-space:pre-wrap;word-break:break-word}
-.term-body .cmd{color:var(--text)}
-.term-body .ok{color:var(--green)}
-.term-body .muted{color:var(--muted)}
+html,body{height:100%}
+body{
+  margin:0;font:400 1rem/1.6 var(--font);color:var(--label);background:var(--bg);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+::selection{background:rgba(255,77,36,.4)}
+a{color:var(--label);text-decoration:underline;text-decoration-color:rgba(255,255,255,.35);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--accent)}
+button{font-family:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:8px}
+/* solid desktop: faint monochrome dot texture + grain, no color washes */
+.desk{position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--bg)}
+.desk::before{content:"";position:absolute;inset:0;
+  background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:26px 26px}
+.desk::after{content:"";position:absolute;inset:0;opacity:.05;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E")}
+/* ---------- floating macOS-style window, flat materials ---------- */
+@keyframes winIn{from{opacity:0;transform:scale(.985) translateY(12px)}to{opacity:1;transform:none}}
+.app-window{height:100dvh;display:flex;flex-direction:column;margin:0 auto;background:var(--window);
+  animation:winIn .55s cubic-bezier(.22,1,.36,1) both}
+@media(min-width:900px){
+  body{padding:20px 20px 24px}
+  .app-window{height:calc(100dvh - 44px);border-radius:20px;border:1px solid rgba(255,255,255,.14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 32px 90px rgba(0,0,0,.6),0 4px 18px rgba(0,0,0,.45);overflow:hidden}
+}
+/* toolbar */
+.toolbar{flex:none;height:54px;display:flex;align-items:center;gap:14px;padding:0 16px;position:relative;z-index:5;
+  background:rgba(255,255,255,.03);border-bottom:1px solid var(--hair)}
+.scroll-progress{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:var(--accent);transition:width .12s linear}
+.lights{display:flex;gap:8px;flex:none}
+.lights span{width:12px;height:12px;border-radius:50%;position:relative;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.3)}
+.lights span::after{content:"";position:absolute;left:2.5px;top:2px;width:4px;height:3px;border-radius:50%;background:rgba(255,255,255,.7)}
+.lights .r{background:#ff5f57}.lights .y{background:#febc2e}.lights .g{background:#28c840}
+.toolbar .title{position:absolute;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;min-width:0}
+.toolbar .title b{display:block;font-size:.95rem;font-weight:600;line-height:1.25;white-space:nowrap}
+.toolbar .title span{display:block;font-size:.72rem;color:var(--tertiary);line-height:1.3;white-space:nowrap}
+.toolbar .spacer{flex:1}
+.gh-btn{display:inline-flex;align-items:center;gap:7px;line-height:1.2;background:rgba(255,255,255,.08);
+  border:1px solid var(--hair2);color:var(--label);border-radius:999px;padding:8px 16px;font-size:.85rem;font-weight:600;flex:none;
+  text-decoration:none}
+.gh-btn:hover{background:rgba(255,255,255,.14);text-decoration:none}
+/* body layout */
+.app-body{flex:1;display:grid;grid-template-columns:256px minmax(0,1fr);min-height:0}
+aside.sidebar{background:var(--sidebar);border-right:1px solid var(--hair);
+  padding:22px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}
+.side-app{display:flex;align-items:center;gap:11px;padding:2px 10px 18px}
+.side-app .mark{width:36px;height:36px;border-radius:10px;background:var(--accent);
+  display:grid;place-items:center;color:#fff;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.side-app b{font-family:var(--font-display);font-size:1.04rem;display:block;line-height:1.25}
+.side-app span{font-size:.78rem;color:var(--tertiary);display:block;line-height:1.35}
+.side-group{font-size:.72rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--tertiary);padding:16px 10px 6px}
+.side-nav a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:9px;color:var(--secondary);font-size:.93rem;font-weight:500;line-height:1.35;text-decoration:none}
+.side-nav a:hover{background:rgba(255,255,255,.07);color:var(--label);text-decoration:none}
+.side-nav a.active{background:var(--label);color:#141416;font-weight:600}
+.side-nav svg{flex:none;opacity:.85}
+.side-card{margin-top:auto;background:var(--panel);border:1px solid var(--hair);border-radius:16px;padding:16px}
+.side-card b{font-size:.9rem;display:block;margin-bottom:5px;line-height:1.3}
+.side-card p{margin:0 0 12px;color:var(--secondary);font-size:.83rem;line-height:1.5}
+.side-card .statusline{display:flex;align-items:center;gap:7px;font-size:.8rem;color:var(--secondary);margin-top:12px;line-height:1.35}
+.dot-live{width:8px;height:8px;border-radius:50%;background:var(--green);flex:none}
+main.content{overflow-y:auto;scroll-behavior:smooth;min-height:0}
+.content-inner{max-width:940px;margin:0 auto;padding:48px 44px 76px}
+section{padding:0 0 64px}
+section:first-child{padding-top:10px}
+h1{font-family:var(--font-display);font-size:clamp(2.45rem,6vw,4.35rem);line-height:1.12;letter-spacing:-.025em;margin:0 0 20px;font-weight:700}
+h1 .mute{color:#8a8a85}
+h1 .works{color:var(--label);text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:5px;text-underline-offset:10px}
+h2{font-family:var(--font-display);font-size:clamp(1.55rem,3vw,2rem);letter-spacing:-.02em;margin:0 0 12px;line-height:1.22}
+h3{font-family:var(--font-display);letter-spacing:-.01em}
+.sub{color:var(--secondary);margin:0 0 30px;max-width:730px;line-height:1.65}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:.76rem;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;line-height:1.25;color:var(--secondary);border:1px solid var(--hair2);border-radius:999px;
+  padding:8px 16px;margin-bottom:24px;background:var(--panel)}
+.eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+.lede{font-size:1.16rem;color:var(--secondary);max-width:750px;margin:0 0 28px;line-height:1.62}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:30px}
+.badges img{height:22px;display:block}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:42px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1.2;padding:13px 24px;border-radius:999px;
+  border:1px solid var(--hair2);background:rgba(255,255,255,.07);color:var(--label);
+  font-weight:600;font-size:.95rem;cursor:pointer;text-decoration:none;
+  transition:background .15s ease,transform .15s ease}
+.btn:hover{text-decoration:none;background:rgba(255,255,255,.13);transform:translateY(-1px)}
+.btn:active{transform:translateY(0)}
+.btn .arr{transition:transform .18s ease}
+.btn:hover .arr{transform:translate(2px,-2px)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 10px 26px rgba(255,77,36,.3)}
+.btn.primary:hover{background:var(--accent-hi)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.rise{animation:rise .7s cubic-bezier(.22,1,.36,1) both}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:14px}
+.stat{background:var(--panel);border:1px solid var(--hair);border-radius:16px;padding:20px 22px}
+.stat .num{font-family:var(--font-display);font-size:2.05rem;font-weight:700;line-height:1.1;letter-spacing:-.02em}
+.stat .lbl{color:var(--tertiary);font-size:.84rem;margin-top:8px;line-height:1.4}
+/* marquee band */
+.marquee{border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);padding:15px 0;margin:0 0 64px;overflow:hidden}
+.marquee-track{display:flex;align-items:center;width:max-content;animation:scrollX 30s linear infinite}
+.marquee:hover .marquee-track{animation-play-state:paused}
+.marquee-track span{font-family:var(--mono);font-size:.8rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--tertiary);white-space:nowrap}
+.marquee-track i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent);margin:0 22px}
+@keyframes scrollX{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+/* terminal */
+.term{background:var(--well);border:1px solid var(--hair2);border-radius:18px;overflow:hidden;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 22px 54px rgba(0,0,0,.45)}
+.term-bar{display:flex;align-items:center;gap:8px;padding:12px 16px;background:rgba(255,255,255,.05);border-bottom:1px solid var(--hair);flex-wrap:wrap}
+.term-bar .tl{display:flex;gap:8px}
+.term-bar .tl span{width:12px;height:12px;border-radius:50%}
+.term-bar .title{color:var(--secondary);font-size:.83rem;font-family:var(--mono);margin-left:6px;line-height:1.3}
+.term-controls{margin-left:auto;display:flex;gap:7px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;line-height:1.25;border:1px solid var(--hair2);background:rgba(255,255,255,.06);
+  color:var(--secondary);border-radius:999px;padding:7px 15px;font-size:.84rem;cursor:pointer;font-weight:500;
+  transition:background .15s ease,color .15s ease}
+.chip:hover{color:var(--label);background:rgba(255,255,255,.12)}
+.chip[aria-pressed="true"]{background:var(--label);color:#141416;border-color:var(--label);font-weight:600}
+.term-body{padding:22px 24px 26px;font-family:var(--mono);font-size:.9rem;min-height:248px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}
+.term-body .cmd{color:var(--label)}
+.term-body .ok{color:var(--green-soft)}
+.term-body .muted{color:var(--secondary)}
 .term-body .warn{color:var(--amber)}
-.term-body .cyan{color:var(--cyan)}
-.cursor{display:inline-block;width:9px;height:1.05em;background:var(--green);vertical-align:text-bottom;animation:blink 1s steps(1) infinite}
+.term-body .cyan{color:var(--sky)}
+.cursor{display:inline-block;width:8px;height:1.05em;background:var(--green-soft);vertical-align:text-bottom;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
-.card h3{margin:0 0 6px;font-size:1.05rem}
-.card p{margin:0;color:var(--muted);font-size:.94rem}
-.pipeline{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.step{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-weight:600}
-.arrow{color:var(--cyan);font-weight:800}
-.levels{display:grid;grid-template-columns:1fr 1.4fr;gap:16px}
-@media(max-width:760px){.levels{grid-template-columns:1fr}.hero h1{font-size:2rem}}
-.level-btns{display:flex;flex-direction:column;gap:8px}
-.level-btn{text-align:left;padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);cursor:pointer;font-size:1rem;font-weight:600}
-.level-btn[aria-selected="true"]{background:var(--cyan);color:#06202e;border-color:var(--cyan)}
-.level-panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;min-height:150px}
-.level-panel h3{margin-top:0}
-.level-panel p{color:var(--muted)}
-.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-table.matrix{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-table.matrix th,table.matrix td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
-table.matrix th{color:var(--muted);font-size:.85rem;text-transform:uppercase;letter-spacing:.04em}
-table.matrix tr:last-child td{border-bottom:none}
-.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.82rem;font-weight:700;border:1px solid var(--line)}
-.pill.exec{background:rgba(52,211,153,.16);color:var(--green);border-color:rgba(52,211,153,.45)}
-.pill.insp{background:rgba(56,189,248,.14);color:var(--cyan);border-color:rgba(56,189,248,.4)}
-.pill.exp{background:rgba(251,191,36,.13);color:var(--amber);border-color:rgba(251,191,36,.4)}
-.adapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.adapter{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px}
-.adapter b{display:block;margin-bottom:4px}
-.adapter span{color:var(--muted);font-size:.9rem}
-.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:0}
-.tab{border:1px solid var(--line);border-bottom:none;background:var(--panel2);color:var(--muted);padding:9px 16px;border-radius:10px 10px 0 0;cursor:pointer;font-size:.95rem;font-weight:600}
-.tab[aria-selected="true"]{background:var(--panel);color:var(--text)}
-.codeblock{background:#05080f;border:1px solid var(--line);border-radius:0 12px 12px 12px;padding:16px;position:relative}
-.codeblock pre{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92rem;overflow-x:auto;white-space:pre}
-.copybtn{position:absolute;top:10px;right:10px}
-details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:10px}
-summary{cursor:pointer;font-weight:700}
-details p{color:var(--muted)}
-footer{border-top:1px solid var(--line);padding:28px 0 44px;color:var(--muted);font-size:.92rem}
-footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
-@media(prefers-reduced-motion:reduce){.cursor{animation:none}html{scroll-behavior:auto}}
+/* wasm lab */
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px}
+@media(max-width:900px){.lab{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--hair);border-radius:20px;padding:28px}
+.panel h3{margin:0 0 8px;font-size:1.14rem;line-height:1.3}
+.panel p{color:var(--secondary);margin:0 0 20px;font-size:.96rem;line-height:1.6}
+.steps{list-style:none;margin:0 0 22px;padding:0;display:grid;gap:12px}
+.steps li{display:flex;gap:12px;align-items:flex-start;color:var(--tertiary);font-size:.93rem;line-height:1.55;transition:color .25s ease}
+.steps li .n{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--hair2);background:transparent;
+  display:grid;place-items:center;font-size:.76rem;font-family:var(--mono);margin-top:1px;line-height:1;transition:all .25s ease}
+.steps li.on{color:var(--label)}
+.steps li.on .n{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.steps li.done{color:var(--secondary)}
+.steps li.done .n{background:var(--green);border-color:var(--green);color:#04150a;font-weight:700}
+.field{margin-bottom:22px}
+.field label{display:block;font-size:.78rem;font-weight:600;letter-spacing:.07em;line-height:1.3;text-transform:uppercase;color:var(--tertiary);margin-bottom:9px}
+.field input[type="text"]{width:100%;background:var(--well);border:1px solid var(--hair2);border-radius:12px;color:var(--label);
+  font-family:var(--mono);font-size:1rem;line-height:1.35;padding:13px 15px}
+.field input[type="text"]:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 4px rgba(255,77,36,.25)}
+input[type="range"]{width:100%;accent-color:var(--accent);height:28px;margin:0}
+.range-row{display:flex;align-items:center;gap:14px}
+.range-val{font-family:var(--mono);font-size:1.3rem;font-weight:600;line-height:1;color:var(--label);min-width:52px;text-align:right}
+.wasm-out{background:var(--well);border:1px solid var(--hair);border-radius:16px;padding:18px 20px;font-family:var(--mono);font-size:.9rem;line-height:1.9;min-height:160px;overflow-x:auto;white-space:pre}
+.wasm-out .k{color:var(--tertiary)}
+.wasm-out .v{color:var(--green-soft)}
+.wasm-out .t{color:var(--sky)}
+.hexview{margin-top:16px;background:var(--well);border:1px solid var(--hair);border-radius:16px;padding:16px 18px;font-family:var(--mono);font-size:.83rem;line-height:1.75;overflow-x:auto;white-space:pre}
+.hexview .addr{color:var(--tertiary)}
+.hexview .chg{color:var(--green-soft);font-weight:700}
+.panel .wasm-note{margin:16px 0 0;color:var(--tertiary);font-size:.83rem;line-height:1.55;font-family:var(--mono)}
+/* cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:18px}
+.card{background:var(--panel);border:1px solid var(--hair);border-radius:18px;padding:26px;
+  transition:transform .18s ease,border-color .18s ease,background .18s ease}
+.card:hover{transform:translateY(-3px);border-color:var(--hair2);background:var(--panel2)}
+.card .icon{width:40px;height:40px;border-radius:11px;background:rgba(255,255,255,.07);border:1px solid var(--hair);
+  display:grid;place-items:center;color:var(--label);margin-bottom:18px;transition:transform .18s ease}
+.card:hover .icon{transform:translateY(-2px)}
+.card h3{margin:0 0 9px;font-size:1.1rem;line-height:1.3}
+.card p{margin:0;color:var(--secondary);font-size:.95rem;line-height:1.6}
+/* pipeline */
+.pipeline{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.step{background:var(--panel);border:1px solid var(--hair);border-radius:14px;padding:13px 17px;font-weight:600;font-family:var(--mono);font-size:.9rem;line-height:1.4}
+.step small{display:block;color:var(--tertiary);font-weight:400;font-family:var(--font);font-size:.8rem;margin-top:3px;line-height:1.35}
+.arrow{align-self:center;color:var(--tertiary);font-weight:700;line-height:1}
+/* levels */
+.levels{display:grid;grid-template-columns:284px minmax(0,1fr);gap:18px}
+@media(max-width:760px){.levels{grid-template-columns:1fr}}
+.level-btns{display:flex;flex-direction:column;gap:10px}
+.level-btn{text-align:left;line-height:1.3;padding:15px 19px;border-radius:13px;border:1px solid var(--hair);background:var(--panel);
+  color:var(--secondary);cursor:pointer;font-size:.99rem;font-weight:600;transition:background .15s ease,color .15s ease}
+.level-btn:hover{color:var(--label);background:var(--panel2)}
+.level-btn[aria-selected="true"]{background:var(--label);color:#141416;border-color:var(--label)}
+.level-panel{background:var(--panel);border:1px solid var(--hair);border-radius:20px;padding:28px;min-height:162px}
+.level-panel h3{margin:0 0 11px;font-size:1.32rem;line-height:1.3}
+.level-panel p{color:var(--secondary);margin:0;font-size:1.01rem;line-height:1.65}
+/* matrix */
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.matrix-scroll{overflow-x:auto;border:1px solid var(--hair);border-radius:20px;background:var(--panel)}
+table.matrix{width:100%;border-collapse:collapse;min-width:620px}
+table.matrix th,table.matrix td{padding:15px 18px;text-align:left;border-bottom:1px solid rgba(255,255,255,.07);vertical-align:top;font-size:.95rem;line-height:1.5}
+table.matrix th{color:var(--tertiary);font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+table.matrix tbody tr{transition:background .12s ease}
+table.matrix tbody tr:hover{background:rgba(255,255,255,.04)}
+table.matrix tbody tr:last-child td{border-bottom:none}
+.pill{display:inline-block;padding:4px 12px;border-radius:999px;font-size:.8rem;font-weight:600;line-height:1.3;border:1px solid var(--hair2);white-space:nowrap}
+.pill.exec{background:rgba(52,199,89,.14);color:#5bd68a;border-color:rgba(52,199,89,.35)}
+.pill.insp{background:rgba(255,255,255,.07);color:#dededa;border-color:var(--hair2)}
+.pill.exp{background:rgba(255,159,10,.12);color:#ffb340;border-color:rgba(255,159,10,.35)}
+/* adapters */
+.adapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:14px}
+.adapter{background:var(--panel);border:1px solid var(--hair);border-radius:16px;padding:20px;transition:border-color .15s ease,transform .15s ease}
+.adapter:hover{border-color:var(--hair2);transform:translateY(-2px)}
+.adapter b{display:block;font-family:var(--font-display);font-size:1.02rem;margin-bottom:5px;line-height:1.3}
+.adapter span{color:var(--secondary);font-size:.9rem;line-height:1.5}
+/* install */
+.segtabs{display:inline-flex;background:rgba(255,255,255,.06);border:1px solid var(--hair);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap;max-width:100%}
+.tab{border:none;background:transparent;color:var(--secondary);padding:9px 19px;border-radius:999px;cursor:pointer;font-size:.92rem;font-weight:600;line-height:1.25;white-space:nowrap;transition:background .15s ease,color .15s ease}
+.tab:hover{color:var(--label)}
+.tab[aria-selected="true"]{background:var(--label);color:#141416}
+.codecard{margin-top:16px;background:var(--well);border:1px solid var(--hair2);border-radius:16px;overflow:hidden}
+.codebar{display:flex;align-items:center;gap:10px;padding:10px 14px;background:rgba(255,255,255,.05);border-bottom:1px solid var(--hair);min-height:54px}
+.codebar .fname{font-family:var(--mono);font-size:.83rem;color:var(--secondary);line-height:1.35}
+.codebar .copybtn{margin-left:auto;padding:9px 18px}
+.codeblock{padding:20px 22px;overflow-x:auto}
+.codeblock pre{margin:0;font-family:var(--mono);font-size:.92rem;line-height:1.8;white-space:pre}
+details{background:var(--panel);border:1px solid var(--hair);border-radius:14px;padding:18px 22px;margin-bottom:12px}
+summary{cursor:pointer;font-weight:600;line-height:1.4;font-family:var(--font-display)}
+summary:hover{color:#fff}
+details p{color:var(--secondary);margin:12px 0 2px;line-height:1.65}
+footer{border-top:1px solid var(--hair);padding:32px 0 6px;color:var(--tertiary);font-size:.9rem;line-height:1.55}
+footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
+.reveal{opacity:0;transform:translateY(16px);transition:opacity .65s ease,transform .65s ease}
+.reveal.in{opacity:1;transform:none}
+.card.reveal{transition:opacity .65s ease,transform .65s ease,border-color .18s ease,background .18s ease}
+/* ---------- responsive: sidebar collapses to a chip bar ---------- */
+@media(max-width:899px){
+  .app-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+  aside.sidebar{flex-direction:row;align-items:center;overflow-x:auto;overflow-y:hidden;padding:11px 12px;gap:8px;border-right:none;border-bottom:1px solid var(--hair)}
+  .side-app{display:none}
+  .side-group{display:none}
+  .side-nav{display:flex;gap:7px;flex:none}
+  .side-nav a{white-space:nowrap;padding:8px 14px;border-radius:999px;border:1px solid var(--hair2);background:rgba(255,255,255,.06);line-height:1.25}
+  .side-nav svg{display:none}
+  .side-card{display:none}
+  .content-inner{padding:32px 20px 60px}
+  .toolbar .title{position:static;transform:none;text-align:left;margin-right:auto}
+  .toolbar .title span{display:none}
+  h1{font-size:2.1rem}
+  section{padding-bottom:50px}
+  .marquee{margin-bottom:50px}
+  .panel{padding:24px 20px}
+  .card,.level-panel{padding:22px}
+}
+@media(prefers-reduced-motion:reduce){
+  .cursor{animation:none} html{scroll-behavior:auto}
+  .marquee-track{animation:none}
+  .rise,.app-window{animation:none}
+  .reveal{opacity:1;transform:none;transition:none}
+  .card,.adapter,.btn{transition:none}
+}
+.sec-tag{font-family:var(--mono);font-size:.76rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--tertiary);margin:0 0 14px;line-height:1.3}
+.sec-tag span{color:var(--accent);margin-right:10px}
+.hero-meta{display:flex;justify-content:space-between;align-items:center;gap:14px 28px;flex-wrap:wrap;
+  margin-top:36px;padding-top:22px;border-top:1px solid var(--hair);
+  font-family:var(--mono);font-size:.74rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--tertiary);line-height:1.5}
+.hero-meta b{color:var(--green-soft);font-weight:600}
+#rotator{display:inline-block;min-width:74px;transition:opacity .22s ease,transform .22s ease}
+#rotator.swap{opacity:0;transform:translateY(6px)}
+.scroll-cue{display:inline-flex;align-items:center}
+.scroll-cue i{display:inline-block;width:1px;height:26px;background:var(--hair2);margin-left:12px;position:relative;overflow:hidden}
+.scroll-cue i::after{content:"";position:absolute;left:0;top:-45%;width:100%;height:45%;background:var(--accent);animation:cueDrop 1.8s ease-in-out infinite}
+@keyframes cueDrop{0%{top:-45%}65%,100%{top:115%}}
+.giant-wrap{overflow:hidden;margin-top:30px}
+.giant-word{font-family:var(--font-display);font-weight:700;font-size:clamp(3.2rem,13vw,10.5rem);line-height:.82;
+  letter-spacing:-.03em;color:#212125;text-align:center;transform:translateY(18%);user-select:none;white-space:nowrap;
+  transition:color .35s ease}
+.giant-wrap:hover .giant-word{color:#2b2b31}
+@media(max-width:760px){.hero-meta{margin-top:28px}}
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <nav aria-label="Main">
-      <span class="logo">OmniBuild<span class="dot">.</span></span>
-      <span class="links">
-        <a href="#terminal">Demo</a><a href="#levels">Verification</a><a href="#targets">Targets</a><a href="#install">Install</a><a href="https://github.com/mukesh-craft/omnibuild">GitHub</a><a href="https://github.com/mukesh-craft/omnibuild/releases/latest">Releases</a>
-      </span>
-    </nav>
-  </div>
-</header>
+<div class="desk" aria-hidden="true"></div>
+<div class="app-window">
 
-<main>
-<section class="hero">
-  <div class="wrap">
-    <h1>A build orchestrator that refuses to confuse <span class="accent">“compiled”</span> with <span class="accent">“works”</span>.</h1>
-    <p class="lede">OmniBuild detects your project, plans honestly for every target, builds with Cargo, CMake, Flint, Go, Swift, .NET, Maven, Gradle, npm or Python toolchains — then <strong>inspects</strong> the artifact, <strong>executes</strong> it when it can, runs the project’s own tests, and records all of it as auditable JSON manifests with checksums.</p>
-    <div class="badges">
-      <a href="https://github.com/mukesh-craft/omnibuild/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mukesh-craft/omnibuild?label=release"></a>
-      <a href="https://github.com/mukesh-craft/omnibuild/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/mukesh-craft/omnibuild/total"></a>
-      <a href="https://github.com/mukesh-craft/omnibuild/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/mukesh-craft/omnibuild/ci.yml?label=CI"></a>
-    </div>
-    <div class="cta">
-      <a class="btn primary" href="#install">Get v0.1.2</a>
-      <a class="btn" href="https://github.com/mukesh-craft/omnibuild">Star on GitHub</a>
-      <a class="btn" href="#terminal">Watch it work ↓</a>
-    </div>
-    <p class="sub">Single binary. No daemon, no account, no hosted service. Developed on Android/Termux, verified on Linux, macOS and Windows CI.</p>
-  </div>
-</section>
+  <header class="toolbar"><div class="scroll-progress" id="scrollProgress"></div>
+    <div class="lights" aria-hidden="true"><span class="r"></span><span class="y"></span><span class="g"></span></div>
+    <div class="title"><b>OmniBuild</b><span>mukesh-craft/omnibuild</span></div>
+    <div class="spacer"></div>
+    <a class="gh-btn" href="https://github.com/mukesh-craft/omnibuild"><svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0-3.06-1.87-3.75-3.65-3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+  </header>
+
+  <div class="app-body">
+    <aside class="sidebar">
+      <div class="side-app">
+        <span class="mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 11l8-4.5M12 11v9M12 11L4 6.5"/></svg></span>
+        <span><b>OmniBuild</b><span>build orchestrator &amp; verifier</span></span>
+      </div>
+      <div class="side-group">Explore</div>
+      <nav class="side-nav" aria-label="Sections">
+        <a href="#overview" data-spy="overview"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>Overview</a>
+        <a href="#terminal" data-spy="terminal"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg>Terminal demo</a>
+        <a href="#wasm" data-spy="wasm"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>Live WASM lab</a>
+        <a href="#levels" data-spy="levels"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>Verification</a>
+      </nav>
+      <div class="side-group">Reference</div>
+      <nav class="side-nav" aria-label="Reference">
+        <a href="#targets" data-spy="targets"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg>Targets</a>
+        <a href="#adapters" data-spy="adapters"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Adapters</a>
+        <a href="#install" data-spy="install"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>Install</a>
+        <a href="#faq" data-spy="faq"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>FAQ</a>
+      </nav>
+      <div class="side-card">
+        <b>v0.1.2 released</b>
+        <p>6 archive targets, Debian packages, Chocolatey package, and this APT repository.</p>
+        <a class="btn primary" style="width:100%;justify-content:center" href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">Download release</a>
+        <div class="statusline"><span class="dot-live"></span>APT repo live · unsigned</div>
+      </div>
+    </aside>
+
+    <main class="content" id="contentPane">
+      <div class="content-inner">
+
+      <section id="overview">
+        <span class="eyebrow rise" style="animation-delay:.02s">v0.1.2 · local-first build orchestrator</span>
+        <h1 class="rise" style="animation-delay:.09s">A build orchestrator that refuses to confuse <span class="mute">“compiled”</span> with <span class="works">“works”</span>.</h1>
+        <p class="lede rise" style="animation-delay:.16s">OmniBuild detects your project, plans honestly for every target, builds with Cargo, CMake, Flint, Go, Swift, .NET, Maven, Gradle, npm or Python toolchains — then <strong>inspects</strong> the artifact, <strong>executes</strong> it when it can, runs the project’s own tests, and records all of it as auditable JSON manifests with checksums.</p>
+        <div class="badges rise" style="animation-delay:.23s">
+          <a href="https://github.com/mukesh-craft/omnibuild/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mukesh-craft/omnibuild?label=release"></a>
+          <a href="https://github.com/mukesh-craft/omnibuild/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/mukesh-craft/omnibuild/total"></a>
+          <a href="https://github.com/mukesh-craft/omnibuild/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/mukesh-craft/omnibuild/ci.yml?label=CI"></a>
+        </div>
+        <div class="cta rise" style="animation-delay:.3s">
+          <a class="btn primary" href="#install">Get v0.1.2 <span class="arr" aria-hidden="true">↗</span></a>
+          <a class="btn" href="https://github.com/mukesh-craft/omnibuild">Star on GitHub</a>
+          <a class="btn" href="#wasm">Try the live WASM lab ↓</a>
+        </div>
+        <div class="stats" aria-label="Project facts">
+          <div class="stat reveal"><div class="num"><span data-count="10">0</span></div><div class="lbl">Target registry entries</div></div>
+          <div class="stat reveal"><div class="num"><span data-count="10">0</span></div><div class="lbl">Build adapters</div></div>
+          <div class="stat reveal"><div class="num"><span data-count="4">0</span></div><div class="lbl">Verification levels</div></div>
+          <div class="stat reveal"><div class="num">1</div><div class="lbl">Binary · zero services</div></div>
+        </div>
+        <div class="hero-meta"><span class="scroll-cue">Scroll<i aria-hidden="true"></i></span><span>Latest verification — <b id="rotator">inspected</b></span><span>v0.1.2 · 10 targets · 10 adapters</span></div>
+      </section>
+
+      <div class="marquee" aria-hidden="true"><div class="marquee-track"><span>Cargo</span><i></i><span>CMake</span><i></i><span>Flint</span><i></i><span>Go</span><i></i><span>SwiftPM</span><i></i><span>.NET</span><i></i><span>Maven</span><i></i><span>Gradle</span><i></i><span>npm</span><i></i><span>Python</span><i></i><span>Linux</span><i></i><span>macOS</span><i></i><span>Windows</span><i></i><span>Android</span><i></i><span>WebAssembly</span><i></i><span>Cargo</span><i></i><span>CMake</span><i></i><span>Flint</span><i></i><span>Go</span><i></i><span>SwiftPM</span><i></i><span>.NET</span><i></i><span>Maven</span><i></i><span>Gradle</span><i></i><span>npm</span><i></i><span>Python</span><i></i><span>Linux</span><i></i><span>macOS</span><i></i><span>Windows</span><i></i><span>Android</span><i></i><span>WebAssembly</span><i></i></div></div>
 
 <section id="terminal">
-  <div class="wrap">
-    <h2>See the evidence levels in action</h2>
-    <p class="sub">Four real workflows. Notice the level each one honestly earns: <code>inspected</code> when it cannot run here, <code>executed</code> only when it really ran, <code>tested</code> only when the project’s own tests pass.</p>
-    <div class="term">
-      <div class="term-bar">
-        <span class="tdot" style="background:#f87171"></span><span class="tdot" style="background:#fbbf24"></span><span class="tdot" style="background:#34d399"></span>
-        <span class="title">omnibuild — terminal demo</span>
-        <span class="term-controls" role="group" aria-label="Demo scenarios">
-          <button class="chip" data-scenario="0" aria-pressed="true">Windows cross</button>
-          <button class="chip" data-scenario="1" aria-pressed="false">Android + NDK</button>
-          <button class="chip" data-scenario="2" aria-pressed="false">Headless GUI</button>
-          <button class="chip" data-scenario="3" aria-pressed="false">Project tests</button>
-          <button class="chip" id="playpause" aria-pressed="false">❚❚ Pause</button>
-        </span>
-      </div>
-      <div class="term-body" id="termBody" aria-label="Animated terminal demonstration"><span class="cursor" aria-hidden="true"></span></div>
-    </div>
-  </div>
-</section>
+        <p class="sec-tag reveal"><span>(01)</span>Live terminal</p>
+        <h2 class="reveal">See the evidence levels in action</h2>
+        <p class="sub reveal">Four real workflows. Notice the level each one honestly earns: <code>inspected</code> when it cannot run here, <code>executed</code> only when it really ran, <code>tested</code> only when the project’s own tests pass.</p>
+        <div class="term reveal">
+          <div class="term-bar">
+            <span class="tl"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></span>
+            <span class="title">omnibuild — terminal demo</span>
+            <span class="term-controls" role="group" aria-label="Demo scenarios">
+              <button class="chip" data-scenario="0" aria-pressed="true">Windows cross</button>
+              <button class="chip" data-scenario="1" aria-pressed="false">Android + NDK</button>
+              <button class="chip" data-scenario="2" aria-pressed="false">Headless GUI</button>
+              <button class="chip" data-scenario="3" aria-pressed="false">Project tests</button>
+              <button class="chip" id="playpause" aria-pressed="false">❚❚ Pause</button>
+            </span>
+          </div>
+          <div class="term-body" id="termBody" aria-label="Animated terminal demonstration"><span class="cursor" aria-hidden="true"></span></div>
+        </div>
+      </section>
 
-<section id="highlights">
-  <div class="wrap">
-    <h2>Highlights</h2>
-    <p class="sub">The cross-compilation and verification problems other tools leave to your shell scripts — handled, recorded, and falsifiable.</p>
-    <div class="cards">
-      <div class="card"><h3>Evidence, not exit codes</h3><p>Every target ends as <code>built</code>, <code>inspected</code>, <code>executed</code> or <code>tested</code> — with exact commands, toolchain versions, logs and SHA-256 in JSON manifests. A failed smoke-run still keeps the verified artifact.</p></div>
-      <div class="card"><h3>Cross-compilation, handled</h3><p>cc-rs `CC/CXX/AR` exports, Windows `.def` + versioned import-lib + windres translation, synthesized `libsynchronization.a`, Android NDK sysroots, LLVM-MinGW for Windows ARM64, Zig linking everywhere else.</p></div>
-      <div class="card"><h3>Honest planning</h3><p><code>plan</code> says BLOCKED or EXPERIMENTAL with the actual remedy — missing pkg-config sysroot, NDK, WASI std, linker — instead of a false READY that dies 20 minutes into a build.</p></div>
-      <div class="card"><h3>Local-first</h3><p>One Rust binary. No daemon, account or hosted workers. Content-addressed local cache, plain-JSON manifests, offline-friendly packaging on your machine.</p></div>
-      <div class="card"><h3>Release-ready output</h3><p>Flat `.tar.gz`/`.zip` archives with `SHA256SUMS`, Debian packages, a Chocolatey package, and a live APT repository — all built and install-tested in CI.</p></div>
-      <div class="card"><h3>Headless-safe</h3><p>GUI apps in CI? `--no-run` inspects without executing. Need proof instead? `--project-tests` runs the real suite and upgrades the level to `tested`.</p></div>
-    </div>
-  </div>
-</section>
+      <section id="wasm">
+        <p class="sec-tag reveal"><span>(02)</span>Live WASM lab</p>
+        <h2 class="reveal">Run a real artifact, right here</h2>
+        <p class="sub reveal">This is not a recording. The module below is a genuine WebAssembly binary (502 bytes, compiled from C) embedded in this page — the same artifact class OmniBuild inspects and executes under wasmtime on the CLI. Here is exactly what happens when you press Run:</p>
+        <div class="lab">
+          <div class="panel reveal">
+            <ol class="steps" id="wasmSteps">
+              <li data-step="compile" class="done"><span class="n">1</span><span><b>Compile</b> — C source compiled with <code>clang --target=wasm32-freestanding</code> into a 502-byte module exporting <code>fib</code>, <code>mix32</code>, <code>reverse_bytes</code> and <code>memory</code>.</span></li>
+              <li data-step="embed" class="done"><span class="n">2</span><span><b>Embed</b> — the binary is base64-encoded into this page. No server, no download: the artifact travels with the document.</span></li>
+              <li data-step="instantiate"><span class="n">3</span><span><b>Instantiate</b> — <code>WebAssembly.instantiate</code> validates and compiles it in your browser tab, right now.</span></li>
+              <li data-step="call"><span class="n">4</span><span><b>Call + inspect memory</b> — JS writes your text into the module’s memory at offset 1024, calls <code>reverse_bytes</code>, then reads the bytes back. The hex view shows the exact memory before/after.</span></li>
+            </ol>
+            <div class="field">
+              <label for="fibRange">fib(n) — n from 0 to 90 (u64 result)</label>
+              <div class="range-row">
+                <input type="range" id="fibRange" min="0" max="90" value="30" aria-label="Fibonacci input">
+                <span class="range-val" id="fibVal">30</span>
+              </div>
+            </div>
+            <div class="field">
+              <label for="strInput">Bytes to reverse in module memory</label>
+              <input type="text" id="strInput" value="OmniBuild" maxlength="48" autocomplete="off" spellcheck="false">
+            </div>
+            <button class="btn primary" id="wasmRun" type="button">▶ Run in browser</button>
+            <p class="wasm-note" id="wasmStatus">loading module…</p>
+          </div>
+          <div class="panel reveal" style="background:#0a0a0c;padding:20px">
+            <div class="wasm-out" id="wasmOut" aria-live="polite">$ waiting to run…</div>
+            <div class="hexview" id="hexView" aria-label="Module memory hex dump around offset 1024"><span class="addr">memory @1024</span>  <span style="color:var(--tertiary)">— run to inspect</span></div>
+            <p class="wasm-note">module: fib · mix32 · reverse_bytes · memory — clang → wasm32-freestanding, stripped, embedded base64 in this page. On the CLI, OmniBuild performs the same inspect+execute cycle under wasmtime and records it in the manifest.</p>
+          </div>
+        </div>
+      </section>
 
-<section id="how">
-  <div class="wrap">
-    <h2>How a run works</h2>
-    <p class="sub">No shell anywhere in the pipeline: commands are spawned directly with explicit args, working directory, environment, timeout and log file.</p>
-    <div class="pipeline" aria-label="Build pipeline">
-      <span class="step">detect</span><span class="arrow">→</span>
-      <span class="step">plan readiness</span><span class="arrow">→</span>
-      <span class="step">select adapter</span><span class="arrow">→</span>
-      <span class="step">build</span><span class="arrow">→</span>
-      <span class="step">inspect binary</span><span class="arrow">→</span>
-      <span class="step">execute / test</span><span class="arrow">→</span>
-      <span class="step">cache</span><span class="arrow">→</span>
-      <span class="step">manifests + package</span>
-    </div>
-  </div>
-</section>
+      <section id="highlights">
+        <p class="sec-tag reveal"><span>(03)</span>Why OmniBuild</p>
+        <h2 class="reveal">Why OmniBuild</h2>
+        <p class="sub reveal">The cross-compilation and verification problems other tools leave to your shell scripts — handled, recorded, and falsifiable.</p>
+        <div class="cards">
+          <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Evidence, not exit codes</h3><p>Every target ends as <code>built</code>, <code>inspected</code>, <code>executed</code> or <code>tested</code> — with exact commands, toolchain versions, logs and SHA-256 in JSON manifests. A failed smoke-run still keeps the verified artifact.</p></div>
+          <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33 1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09c0 .68.4 1.3 1 1.51a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82c.19.6.83 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.68 0-1.3.4-1.51 1z"/></svg></div><h3>Cross-compilation, handled</h3><p>cc-rs <code>CC/CXX/AR</code> exports, Windows <code>.def</code> + versioned-library + windres translation, synthesized <code>libsynchronization.a</code>, Android NDK sysroots, LLVM-MinGW for Windows ARM64 — the places cross-builds usually die are handled.</p></div>
+          <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></svg></div><h3>Honest planning</h3><p><code>plan</code> says BLOCKED or EXPERIMENTAL with the actual remedy — missing sysroot, NDK, std, linker — instead of a false READY that dies 20 minutes into a build.</p></div>
+          <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></div><h3>Local-first, single binary</h3><p>No daemon, account or hosted service. Detection, planning, building, verification, caching and packaging on your machine, with plain JSON manifests you can audit later.</p></div>
+          <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8h-3V5a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v3H3a1 1 0 0 0-1 1v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a1 1 0 0 0-1-1z"/><path d="M1 10h22"/></svg></div><h3>Release-ready output</h3><p>Verified artifacts plus flat <code>.tar.gz</code>/<code>.zip</code> archives with checksums, <code>.deb</code> packages, a Chocolatey package and a live APT repository.</p></div>
+          <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Headless-safe</h3><p>GUI apps in CI? <code>--no-run</code> inspects without executing. Need proof instead? <code>--project-tests</code> runs the real suite and upgrades the level to <code>tested</code>.</p></div>
+        </div>
+      </section>
 
-<section id="levels">
-  <div class="wrap">
-    <h2>Verification levels</h2>
-    <p class="sub">Click a level. This honesty ladder is the whole point of OmniBuild.</p>
-    <div class="levels">
-      <div class="level-btns" role="tablist" aria-label="Verification levels">
-        <button class="level-btn" role="tab" aria-selected="true" data-level="built">built</button>
-        <button class="level-btn" role="tab" aria-selected="false" data-level="inspected">inspected</button>
-        <button class="level-btn" role="tab" aria-selected="false" data-level="executed">executed</button>
-        <button class="level-btn" role="tab" aria-selected="false" data-level="tested">tested</button>
-      </div>
-      <div class="level-panel" role="tabpanel" id="levelPanel">
-        <h3 id="levelTitle">built</h3>
-        <p id="levelText">A build command produced a file, but inspection did not pass. The artifact is recorded, the failure is recorded — nothing is dressed up as success.</p>
-      </div>
-    </div>
-  </div>
-</section>
+      <section id="how">
+        <p class="sec-tag reveal"><span>(04)</span>The pipeline</p>
+        <h2 class="reveal">How a run works</h2>
+        <p class="sub reveal">No shell anywhere in the pipeline: commands are spawned directly with explicit args, working directory, environment, timeout and log file.</p>
+        <div class="pipeline reveal">
+          <span class="step">detect<small>markers · .gitignore-aware</small></span><span class="arrow">→</span>
+          <span class="step">plan<small>readiness + remedies</small></span><span class="arrow">→</span>
+          <span class="step">build<small>Cargo · CMake · Flint · …</small></span><span class="arrow">→</span>
+          <span class="step">inspect<small>format · arch · sha256</small></span><span class="arrow">→</span>
+          <span class="step">execute / test<small>only when it can</small></span><span class="arrow">→</span>
+          <span class="step">cache<small>content-addressed</small></span><span class="arrow">→</span>
+          <span class="step">package<small>archives + sums</small></span>
+        </div>
+      </section>
 
-<section id="targets">
-  <div class="wrap">
-    <h2>Supported targets</h2>
-    <p class="sub">Filter by platform family. “Best verified result” is the strongest evidence actually produced for that row — not a promise.</p>
-    <div class="filters" role="group" aria-label="Filter targets by platform">
-      <button class="chip" data-filter="all" aria-pressed="true">All</button>
-      <button class="chip" data-filter="linux" aria-pressed="false">Linux</button>
-      <button class="chip" data-filter="macos" aria-pressed="false">macOS</button>
-      <button class="chip" data-filter="windows" aria-pressed="false">Windows</button>
-      <button class="chip" data-filter="android" aria-pressed="false">Android</button>
-      <button class="chip" data-filter="wasm" aria-pressed="false">WASM</button>
-    </div>
-    <table class="matrix" id="matrix">
-      <thead><tr><th>Target</th><th>Tier</th><th>Builders</th><th>Best verified result</th></tr></thead>
-      <tbody>
-        <tr data-os="android"><td><code>android-arm64</code></td><td>1</td><td>Cargo, CMake, Flint (native) · Cargo cross (NDK)</td><td><span class="pill exec">Executed natively</span> cross inspected</td></tr>
-        <tr data-os="linux"><td><code>linux-x86_64</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill insp">Inspected</span> glibc binary</td></tr>
-        <tr data-os="linux"><td><code>linux-x86_64-musl</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed via qemu</span></td></tr>
-        <tr data-os="linux"><td><code>linux-aarch64</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill insp">Inspected</span></td></tr>
-        <tr data-os="linux"><td><code>linux-riscv64</code></td><td>3</td><td>Cargo, CMake, Flint</td><td><span class="pill exp">Inspected · experimental</span></td></tr>
-        <tr data-os="macos"><td><code>macos-arm64</code></td><td>2</td><td>Cargo, Flint</td><td><span class="pill exec">Executed on macOS CI</span></td></tr>
-        <tr data-os="macos"><td><code>macos-x86_64</code></td><td>3</td><td>Cargo</td><td><span class="pill insp">Inspected</span></td></tr>
-        <tr data-os="windows"><td><code>windows-x86_64</code></td><td>2</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed on Windows CI</span></td></tr>
-        <tr data-os="windows"><td><code>windows-arm64</code></td><td>3</td><td>Cargo (LLVM-MinGW)</td><td><span class="pill insp">Inspected</span> <span class="pill exp">experimental w/o LLVM-MinGW</span></td></tr>
-        <tr data-os="wasm"><td><code>wasm32-wasi</code></td><td>3</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed with wasmtime</span></td></tr>
-      </tbody>
-    </table>
-    <p class="sub" style="margin-top:12px">Full matrix, tiers and caveats live in the <a href="https://github.com/mukesh-craft/omnibuild#verified-target-matrix">README</a>.</p>
-  </div>
-</section>
+      <section id="levels">
+        <p class="sec-tag reveal"><span>(05)</span>Verification</p>
+        <h2 class="reveal">Verification levels</h2>
+        <p class="sub reveal">Click a level. This honesty ladder is the whole point of OmniBuild.</p>
+        <div class="levels reveal">
+          <div class="level-btns" role="tablist" aria-label="Verification levels">
+            <button class="level-btn" role="tab" aria-selected="true" data-level="built">built</button>
+            <button class="level-btn" role="tab" aria-selected="false" data-level="inspected">inspected</button>
+            <button class="level-btn" role="tab" aria-selected="false" data-level="executed">executed</button>
+            <button class="level-btn" role="tab" aria-selected="false" data-level="tested">tested</button>
+          </div>
+          <div class="level-panel" role="tabpanel" id="levelPanel">
+            <h3 id="levelTitle">built</h3>
+            <p id="levelText">A build command produced a file, but inspection did not pass. The artifact and the failure are both recorded — nothing is dressed up as success.</p>
+          </div>
+        </div>
+      </section>
 
-<section id="adapters">
-  <div class="wrap">
-    <h2>Adapters</h2>
-    <p class="sub">Detection also recognises Go, Maven, Gradle, SwiftPM, dotnet, npm and Python markers in monorepos — <code>detect</code> respects <code>.gitignore</code>, so staged runtimes aren’t phantom projects.</p>
-    <div class="adapters">
-      <div class="adapter"><b>Cargo</b><span>native binary · ELF/PE/Mach-O/WASM</span></div>
-      <div class="adapter"><b>CMake</b><span>native binary via Zig toolchain</span></div>
-      <div class="adapter"><b>Flint</b><span>native binary via flintc + Zig runtime</span></div>
-      <div class="adapter"><b>Go</b><span>native binary · GOOS/GOARCH cross</span></div>
-      <div class="adapter"><b>SwiftPM</b><span>native binary (macOS/Linux)</span></div>
-      <div class="adapter"><b>.NET</b><span>self-contained single-file app</span></div>
-      <div class="adapter"><b>Maven</b><span>jar archive</span></div>
-      <div class="adapter"><b>Gradle</b><span>jar archive</span></div>
-      <div class="adapter"><b>npm</b><span>tarball (npm pack)</span></div>
-      <div class="adapter"><b>Python</b><span>wheel (pip wheel)</span></div>
-    </div>
-  </div>
-</section>
+      <section id="targets">
+        <p class="sec-tag reveal"><span>(06)</span>Target matrix</p>
+        <h2 class="reveal">Supported targets</h2>
+        <p class="sub reveal">Filter by platform family. “Best verified result” is the strongest evidence actually produced for that row — not a promise.</p>
+        <div class="filters reveal" role="group" aria-label="Filter targets by platform">
+          <button class="chip" data-filter="all" aria-pressed="true">All</button>
+          <button class="chip" data-filter="linux" aria-pressed="false">Linux</button>
+          <button class="chip" data-filter="macos" aria-pressed="false">macOS</button>
+          <button class="chip" data-filter="windows" aria-pressed="false">Windows</button>
+          <button class="chip" data-filter="android" aria-pressed="false">Android</button>
+          <button class="chip" data-filter="wasm" aria-pressed="false">WASM</button>
+        </div>
+        <div class="matrix-scroll reveal">
+        <table class="matrix" id="matrix">
+          <thead><tr><th>Target</th><th>Tier</th><th>Builders</th><th>Best verified result</th></tr></thead>
+          <tbody>
+            <tr data-os="android"><td><code>android-arm64</code></td><td>1</td><td>Cargo, CMake, Flint (native) · Cargo cross (NDK)</td><td><span class="pill exec">Executed natively</span> cross inspected</td></tr>
+            <tr data-os="linux"><td><code>linux-x86_64</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill insp">Inspected</span> glibc binary</td></tr>
+            <tr data-os="linux"><td><code>linux-x86_64-musl</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed via qemu</span></td></tr>
+            <tr data-os="linux"><td><code>linux-aarch64</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill insp">Inspected</span></td></tr>
+            <tr data-os="linux"><td><code>linux-riscv64</code></td><td>3</td><td>Cargo, CMake, Flint</td><td><span class="pill exp">Inspected · experimental</span></td></tr>
+            <tr data-os="macos"><td><code>macos-arm64</code></td><td>2</td><td>Cargo, Flint</td><td><span class="pill exec">Executed on macOS CI</span></td></tr>
+            <tr data-os="macos"><td><code>macos-x86_64</code></td><td>3</td><td>Cargo</td><td><span class="pill insp">Inspected</span></td></tr>
+            <tr data-os="windows"><td><code>windows-x86_64</code></td><td>2</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed on Windows CI</span></td></tr>
+            <tr data-os="windows"><td><code>windows-arm64</code></td><td>3</td><td>Cargo (LLVM-MinGW)</td><td><span class="pill insp">Inspected</span> <span class="pill exp">experimental w/o LLVM-MinGW</span></td></tr>
+            <tr data-os="wasm"><td><code>wasm32-wasi</code></td><td>3</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed with wasmtime</span></td></tr>
+          </tbody>
+        </table>
+        </div>
+        <p class="sub" style="margin-top:14px">Full matrix, tiers and caveats live in the <a href="https://github.com/mukesh-craft/omnibuild#verified-target-matrix">README</a>.</p>
+      </section>
 
-<section id="install">
-  <div class="wrap">
-    <h2>Install</h2>
-    <p class="sub">Pick your channel. The APT repository is live (unsigned for now — hence <code>[trusted=yes]</code>); archives are on the <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a> with <code>SHA256SUMS</code>.</p>
-    <div class="tabs" role="tablist" aria-label="Install methods">
-      <button class="tab" role="tab" aria-selected="true" data-tab="apt">Debian / Ubuntu (APT)</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="download">Download archive</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="source">Build from source</button>
-    </div>
-    <div class="codeblock">
-      <button class="btn copybtn" id="copyBtn" type="button">Copy</button>
-      <pre id="installCode" tabindex="0"></pre>
-    </div>
-    <p class="sub" style="margin-top:10px">Then verify what you got: <code>omnibuild --version</code> · <code>omnibuild doctor</code> · <code>omnibuild plan --target windows-x86_64</code></p>
-  </div>
-</section>
+      <section id="adapters">
+        <p class="sec-tag reveal"><span>(07)</span>Adapters</p>
+        <h2 class="reveal">Adapters</h2>
+        <p class="sub reveal">Detection also recognises these markers in monorepos — <code>detect</code> respects <code>.gitignore</code>, so staged runtimes aren’t phantom projects.</p>
+        <div class="adapters reveal">
+          <div class="adapter"><b>Cargo</b><span>native binary · ELF/PE/Mach-O/WASM</span></div>
+          <div class="adapter"><b>CMake</b><span>native binary via Zig toolchain</span></div>
+          <div class="adapter"><b>Flint</b><span>native binary via flintc + Zig runtime</span></div>
+          <div class="adapter"><b>Go</b><span>native binary · GOOS/GOARCH cross</span></div>
+          <div class="adapter"><b>SwiftPM</b><span>native binary (macOS/Linux)</span></div>
+          <div class="adapter"><b>.NET</b><span>self-contained single-file app</span></div>
+          <div class="adapter"><b>Maven</b><span>jar archive</span></div>
+          <div class="adapter"><b>Gradle</b><span>jar archive</span></div>
+          <div class="adapter"><b>npm</b><span>tarball (npm pack)</span></div>
+          <div class="adapter"><b>Python</b><span>wheel (pip wheel)</span></div>
+        </div>
+      </section>
 
-<section id="faq">
-  <div class="wrap">
-    <h2>Straight answers</h2>
-    <details><summary>Is it a replacement for Cargo, CMake or Zig?</summary><p>No. It coordinates them — they still do the compiling. OmniBuild adds target selection, honest readiness planning, verification levels, caching, manifests and packaging around them.</p></details>
-    <details><summary>Does it run my test suite?</summary><p>Yes, optionally: <code>--project-tests</code> runs <code>cargo test</code>, <code>ctest</code>, <code>go test</code>, <code>mvn/gradle test</code>, <code>npm test</code>, <code>swift test</code>, <code>dotnet test</code> or pytest/unittest after the build, and passing suites upgrade the level to <code>tested</code>. The default smoke-run only executes the artifact once.</p></details>
-    <details><summary>Can it cross-compile from my phone?</summary><p>That’s where it was born: Termux on Android aarch64 builds natively and cross-builds Linux, Windows, macOS and WASM artifacts (inspected here, executed on CI runners).</p></details>
-    <details><summary>Is it production-ready?</summary><p>It’s an experimental 0.1.2 proof of concept with a deliberately narrow, evidence-backed matrix. Use it to make build evidence explicit — not as the only gate for a production release.</p></details>
-    <details><summary>What’s the license?</summary><p>Source-available under the OmniBuild License 1.0 with a separate GPLv2 alternative (not OSI-approved, due to the hosting field-of-use restriction). Full rationale and compliance checklist are in the <a href="https://github.com/mukesh-craft/omnibuild#license">README</a>.</p></details>
-  </div>
-</section>
-</main>
+      <section id="install">
+        <p class="sec-tag reveal"><span>(08)</span>Install</p>
+        <h2 class="reveal">Install</h2>
+        <p class="sub reveal">Pick your channel. The APT repository is live (unsigned for now — hence <code>[trusted=yes]</code>); archives are on the <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a> with <code>SHA256SUMS</code>.</p>
+        <div class="reveal">
+          <div class="segtabs" role="tablist" aria-label="Install methods">
+            <button class="tab" role="tab" aria-selected="true" data-tab="apt">Debian / Ubuntu</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="download">Download</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="source">From source</button>
+          </div>
+          <div class="codecard">
+            <div class="codebar">
+              <span class="fname" id="codeFname">install.sh</span>
+              <button class="btn copybtn" id="copyBtn" type="button">Copy</button>
+            </div>
+            <div class="codeblock"><pre id="installCode" tabindex="0"></pre></div>
+          </div>
+          <p class="sub" style="margin-top:14px">Then verify what you got: <code>omnibuild --version</code> · <code>omnibuild doctor</code> · <code>omnibuild plan --target windows-x86_64</code></p>
+        </div>
+      </section>
 
-<footer>
-  <div class="wrap">
-    <span>OmniBuild — evidence over claims.</span>
-    <span><a href="https://github.com/mukesh-craft/omnibuild">GitHub</a> · <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a> · <a href="https://mukesh-craft.github.io/omnibuild/dists/stable/Release">APT repository metadata</a></span>
-    <span>Experimental software. Verify checksums before trusting downloads.</span>
-  </div>
+      <section id="faq">
+        <p class="sec-tag reveal"><span>(09)</span>FAQ</p>
+        <h2 class="reveal">Straight answers</h2>
+        <details class="reveal"><summary>Is it a replacement for Cargo, CMake or Zig?</summary><p>No. It coordinates them — they still do the compiling. OmniBuild adds target selection, honest readiness planning, verification levels, caching, manifests and packaging around them.</p></details>
+        <details class="reveal"><summary>Does it run my test suite?</summary><p>Yes, optionally: <code>--project-tests</code> runs <code>cargo test</code>, <code>ctest</code>, <code>go test</code>, <code>mvn/gradle test</code>, <code>npm test</code>, <code>swift test</code>, <code>dotnet test</code> or pytest/unittest after the build, and passing suites upgrade the level to <code>tested</code>. The default smoke-run only executes the artifact once.</p></details>
+        <details class="reveal"><summary>Can it cross-compile from my phone?</summary><p>That’s where it was born: Termux on Android aarch64 builds natively and cross-builds Linux, Windows, macOS and WASM artifacts (inspected here, executed on CI runners).</p></details>
+        <details class="reveal"><summary>Is it production-ready?</summary><p>It’s an experimental 0.1.2 proof of concept with a deliberately narrow, evidence-backed matrix. Use it to make build evidence explicit — not as the only gate for a production release.</p></details>
+        <details class="reveal"><summary>What’s the license?</summary><p>Source-available under the OmniBuild License 1.0 with a separate GPLv2 alternative (not OSI-approved, due to the hosting field-of-use restriction). Full rationale and compliance checklist are in the <a href="https://github.com/mukesh-craft/omnibuild#license">README</a>.</p></details>
+      </section>
+
+      <footer>
+        <div class="row">
+          <span style="font-family:var(--font-display);font-weight:700;color:var(--label)">OmniBuild<span style="color:var(--blue)">.</span></span>
+          <span>Evidence over claims.</span>
+          <span><a href="https://github.com/mukesh-craft/omnibuild">GitHub</a> · <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a> · <a href="https://mukesh-craft.github.io/omnibuild/dists/stable/Release">APT repository metadata</a></span>
+          <span>Experimental software. Verify checksums before trusting downloads.</span>
+        </div>
+      <div class="giant-wrap" aria-hidden="true"><div class="giant-word">OMNIBUILD</div></div>
 </footer>
+
+      </div>
+    </main>
+  </div>
+</div>
 
 <script>
 (function(){
@@ -327,9 +601,8 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
   var term = document.getElementById("termBody");
   var chips = Array.prototype.slice.call(document.querySelectorAll("[data-scenario]"));
   var playBtn = document.getElementById("playpause");
-  var current = 0, playing = !reduced, timer = null, cancelled = false;
+  var current = 0, playing = !reduced, timers = [], cancelled = false;
 
-  function escapeHtml(s){ return s.replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
   function renderScenario(idx, instant){
     var sc = scenarios[idx];
     term.textContent = "";
@@ -359,21 +632,21 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
         cmdLine.textContent = prefix + sc.cmd.slice(0, i);
         if (!term.contains(cursor)) term.appendChild(cursor);
         i++;
-        timer = setTimeout(type, 16);
+        timers.push(setTimeout(type, 16));
       } else {
         term.appendChild(cursor);
         var delay = 350;
         sc.out.forEach(function(pair){
-          timer = setTimeout(function(){
-            if (cancelled) return;
+          timers.push(setTimeout(function(){
+            if (cancelled || !term.contains(cursor)) return;
             var div = document.createElement("div");
             div.className = pair[0];
             div.textContent = pair[1];
             term.insertBefore(div, cursor);
-          }, delay);
+          }, delay));
           delay += 420;
         });
-        timer = setTimeout(function(){ if (!cancelled && playing) next(); }, delay + 2600);
+        timers.push(setTimeout(function(){ if (!cancelled && playing) next(); }, delay + 2600));
       }
     })();
   }
@@ -381,7 +654,8 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
     current = idx;
     chips.forEach(function(ch, i){ ch.setAttribute("aria-pressed", i === idx ? "true" : "false"); });
     cancelled = false;
-    if (timer) clearTimeout(timer);
+    timers.forEach(function(t){ clearTimeout(t); });
+    timers = [];
     renderScenario(idx, instant);
   }
   function next(){ select((current + 1) % scenarios.length, false); }
@@ -393,11 +667,100 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
     playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
     playBtn.setAttribute("aria-pressed", playing ? "false" : "true");
     cancelled = !playing;
-    if (timer) clearTimeout(timer);
+    timers.forEach(function(t){ clearTimeout(t); });
+    timers = [];
     if (playing) select(current, false);
   });
   if (reduced) { playBtn.textContent = "▶ Play"; select(0, true); }
   else { select(0, false); }
+
+  /* ---------- live WASM lab ---------- */
+  var WASM_B64 = "AGFzbQEAAAABEANgAX8BfmABfwF/YAJ/fwADBAMAAQIEBQFwAQEBBQMBABAGCQF/AUGAgMAACwcoBAZtZW1vcnkCAANmaWIAAAVtaXgzMgABDXJldmVyc2VfYnl0ZXMAAgqSAwOaAQIBfwN+AkAgAA0AQgAPCyAAQQdxIQECQAJAAkAgAEEITw0AQgEhAkIAIQMMAQsgAEF4cSEAQgEhAkIAIQMDQCACIAMgAnwiA3wiAiADIAJ8IgJ8IgMgAiADfCICfCIDIAIgA3wiA3whAiAAQXhqIgANAAsgAUUNAQsgAyEEA0AgBCACIgN8IQIgAyEEIAFBf2oiAQ0ACwsgAwsoACAAQRB2IABzQa3qrP8HbCIAQQ92IABzQYvNsqN4bCIAQRB2IABzC8oBAQd/AkAgAUEBdiICRQ0AIAAgAWohA0EAIQQCQCACQQFGDQAgAkEBcSEFIAFBf2ohASACQf7///8HcSEGQQAhBANAIAAgBGoiAi0AACEHIAIgACABaiIILQAAOgAAIAggBzoAACACQQFqIgItAAAhByACIAMgBEF+c2oiCC0AADoAACAIIAc6AAAgAUF+aiEBIAYgBEECaiIERw0ACyAFRQ0BCyAAIARqIgEtAAAhAiABIAMgBEF/c2oiBC0AADoAACAEIAI6AAALCw==";
+  var wasmExports = null;
+  var wasmOut = document.getElementById("wasmOut");
+  var wasmStatus = document.getElementById("wasmStatus");
+  var hexView = document.getElementById("hexView");
+  var fibRange = document.getElementById("fibRange");
+  var fibVal = document.getElementById("fibVal");
+  var strInput = document.getElementById("strInput");
+  var stepEls = {};
+  document.querySelectorAll("#wasmSteps li").forEach(function(li){ stepEls[li.getAttribute("data-step")] = li; });
+  function markStep(name, cls){
+    var el = stepEls[name];
+    if (!el) return;
+    el.classList.remove("on"); el.classList.remove("done");
+    if (cls) el.classList.add(cls);
+  }
+  function setStep(name, cls){ markStep(name, cls || "on"); }
+  function delay(ms){ return new Promise(function(r){ setTimeout(r, reduced ? 0 : ms); }); }
+  function fmtTime(ms){
+    if (ms < 1) return Math.round(ms * 1000) + " µs";
+    return ms.toFixed(2) + " ms";
+  }
+  function hexDump(mem, start, len, changedIdx){
+    var out = "";
+    for (var rowStart = 0; rowStart < len; rowStart += 16) {
+      var line = '<span class="addr">' + (start + rowStart).toString(16).padStart(8, "0") + '</span>  ';
+      var ascii = "";
+      for (var j = 0; j < 16 && rowStart + j < len; j++) {
+        var b = mem[start + rowStart + j];
+        var hex = b.toString(16).padStart(2, "0");
+        var changed = changedIdx.indexOf(rowStart + j) >= 0;
+        line += changed ? '<span class="chg">' + hex + "</span> " : hex + " ";
+        ascii += (b >= 32 && b < 127) ? String.fromCharCode(b) : "·";
+      }
+      out += line + "  " + ascii.replace(/</g, "&lt;") + "\n";
+    }
+    return out;
+  }
+  async function runWasm(){
+    if (!wasmExports) { wasmStatus.textContent = "module not loaded yet — try again in a moment"; return; }
+    var n = Math.max(0, Math.min(90, parseInt(fibRange.value, 10) || 0));
+    var text = strInput.value || "";
+    var bytes = new TextEncoder().encode(text);
+    var mem = new Uint8Array(wasmExports.memory.buffer);
+    setStep("call", "on");
+    var t0 = performance.now();
+    var fib = wasmExports.fib(n).toString();
+    var mix = (wasmExports.mix32(n >>> 0) >>> 0).toString(16).padStart(8, "0");
+    var before = mem.slice(1024, 1024 + bytes.length);
+    mem.set(bytes, 1024);
+    var afterWrite = mem.slice(1024, 1024 + bytes.length);
+    wasmExports.reverse_bytes(1024, bytes.length);
+    var after = mem.slice(1024, 1024 + bytes.length);
+    var elapsed = performance.now() - t0;
+    var changed = [];
+    for (var i = 0; i < bytes.length; i++) if (afterWrite[i] !== after[i]) changed.push(i);
+    var reversed = new TextDecoder().decode(after);
+    hexView.innerHTML = '<span class="addr">memory @1024</span>  <span style="color:var(--tertiary)">after reverse_bytes (green = changed)</span>\n' + hexDump(mem, 1024, bytes.length, changed);
+    wasmOut.innerHTML =
+      '<span class="k">$</span> fib(' + n + ') <span class="k">=</span> <span class="v">' + fib + '</span>\n' +
+      '<span class="k">$</span> mix32(' + n + ') <span class="k">=</span> <span class="v">0x' + mix + '</span>\n' +
+      '<span class="k">$</span> reverse_bytes("' + text.replace(/</g, "&lt;") + '") <span class="k">=</span> <span class="v">"' + reversed.replace(/</g, "&lt;") + '"</span>\n' +
+      '<span class="t">executed in ' + fmtTime(elapsed) + ' — in your browser, just now.</span>';
+    setStep("call", "done");
+    wasmStatus.textContent = "module loaded · 502 bytes · exports: fib, mix32, reverse_bytes, memory";
+  }
+  fibRange.addEventListener("input", function(){ fibVal.textContent = fibRange.value; });
+  document.getElementById("wasmRun").addEventListener("click", runWasm);
+  strInput.addEventListener("keydown", function(e){ if (e.key === "Enter") runWasm(); });
+  try {
+    var bin = atob(WASM_B64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    setStep("instantiate", "on");
+    WebAssembly.instantiate(bytes, {}).then(async function(result){
+      wasmExports = result.instance.exports;
+      markStep("compile", "done"); markStep("embed", "done"); markStep("instantiate", "done");
+      wasmStatus.textContent = "module loaded · 502 bytes · exports: fib, mix32, reverse_bytes, memory";
+      await delay(350);
+      runWasm();
+    }).catch(function(err){
+      wasmStatus.textContent = "WebAssembly unavailable in this browser (" + err + ")";
+    });
+  } catch (e) {
+    wasmStatus.textContent = "WebAssembly unavailable in this browser (" + e + ")";
+  }
 
   /* ---------- verification levels ---------- */
   var levels = {
@@ -435,18 +798,20 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
 
   /* ---------- install tabs + copy ---------- */
   var installs = {
-    apt: "echo \"deb [trusted=yes] https://mukesh-craft.github.io/omnibuild/ stable main\" \\\n  | sudo tee /etc/apt/sources.list.d/omnibuild.list\nsudo apt update && sudo apt install omnibuild\nomnibuild --version",
-    download: "curl -LO https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-linux-x86_64.tar.gz\ncurl -LO https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/SHA256SUMS\nsha256sum -c SHA256SUMS   # or: shasum -a 256 -c SHA256SUMS\ntar xzf omnibuild-0.1.2-linux-x86_64.tar.gz && ./omnibuild --version",
-    source: "git clone https://github.com/mukesh-craft/omnibuild.git\ncd omnibuild && cargo build --release\n./target/release/omnibuild --version"
+    apt: { file: "omnibuild.list — apt source", text: "echo \"deb [trusted=yes] https://mukesh-craft.github.io/omnibuild/ stable main\" \\\n  | sudo tee /etc/apt/sources.list.d/omnibuild.list\nsudo apt update && sudo apt install omnibuild\nomnibuild --version" },
+    download: { file: "download.sh", text: "curl -LO https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-linux-x86_64.tar.gz\ncurl -LO https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/SHA256SUMS\nsha256sum -c SHA256SUMS   # or: shasum -a 256 -c SHA256SUMS\ntar xzf omnibuild-0.1.2-linux-x86_64.tar.gz && ./omnibuild --version" },
+    source: { file: "build.sh", text: "git clone https://github.com/mukesh-craft/omnibuild.git\ncd omnibuild && cargo build --release\n./target/release/omnibuild --version" }
   };
   var tabBtns = document.querySelectorAll(".tab");
   var codeEl = document.getElementById("installCode");
+  var codeFname = document.getElementById("codeFname");
   var copyBtn = document.getElementById("copyBtn");
   var currentTab = "apt";
   function showTab(name){
     currentTab = name;
     tabBtns.forEach(function(b){ b.setAttribute("aria-selected", b.getAttribute("data-tab") === name ? "true" : "false"); });
-    codeEl.textContent = installs[name];
+    codeEl.textContent = installs[name].text;
+    codeFname.textContent = installs[name].file;
     copyBtn.textContent = "Copy";
   }
   tabBtns.forEach(function(btn){
@@ -454,7 +819,7 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
   });
   showTab("apt");
   copyBtn.addEventListener("click", function(){
-    var text = installs[currentTab];
+    var text = installs[currentTab].text;
     function done(){ copyBtn.textContent = "Copied ✓"; setTimeout(function(){ copyBtn.textContent = "Copy"; }, 1800); }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); });
@@ -466,6 +831,93 @@ footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
     document.body.appendChild(ta); ta.select();
     try { document.execCommand("copy"); } catch (e) {}
     document.body.removeChild(ta);
+  }
+
+  /* ---------- sidebar scrollspy (deterministic: last section above the reading line) ---------- */
+  var spyLinks = document.querySelectorAll("[data-spy]");
+  var pane = document.getElementById("contentPane");
+  var spySections = [];
+  spyLinks.forEach(function(a){
+    var sec = document.getElementById(a.getAttribute("data-spy"));
+    if (sec) spySections.push({ link: a, sec: sec, id: sec.id });
+  });
+  var spyActive = "";
+  function updateSpy(){
+    var line = pane.getBoundingClientRect().top + 110;
+    var currentId = spySections.length ? spySections[0].id : "";
+    spySections.forEach(function(s){
+      if (s.sec.getBoundingClientRect().top <= line) currentId = s.id;
+    });
+    var maxScroll = pane.scrollHeight - pane.clientHeight;
+    var prog = document.getElementById("scrollProgress");
+    if (prog) prog.style.width = (maxScroll > 0 ? (pane.scrollTop / maxScroll * 100) : 0) + "%";
+    if (currentId !== spyActive) {
+      spyActive = currentId;
+      spyLinks.forEach(function(a){ a.classList.toggle("active", a.getAttribute("data-spy") === currentId); });
+      if (window.innerWidth < 900) {
+        var active = document.querySelector('.side-nav a[data-spy="' + currentId + '"]');
+        var bar = active ? active.closest(".sidebar") : null;
+        if (active && bar) bar.scrollLeft = active.offsetLeft - bar.clientWidth / 2 + active.clientWidth / 2;
+      }
+    }
+  }
+  pane.addEventListener("scroll", updateSpy, { passive: true });
+  updateSpy();
+
+  /* ---------- scroll reveals + counters ---------- */
+  var revealEls = document.querySelectorAll(".reveal");
+  if ("IntersectionObserver" in window && !reduced) {
+    document.querySelectorAll(".reveal").forEach(function(el){
+      var sibs = Array.prototype.filter.call(el.parentElement.children, function(c){ return c.classList.contains("reveal"); });
+      var idx = sibs.indexOf(el);
+      if (idx > 0) el.style.transitionDelay = Math.min(idx * 70, 350) + "ms";
+    });
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if (en.isIntersecting) { var el = en.target; el.classList.add("in"); io.unobserve(el); setTimeout(function(){ el.style.transitionDelay = "0ms"; }, 950); }
+      });
+    }, { root: pane, threshold: 0.12 });
+    revealEls.forEach(function(el){ io.observe(el); });
+  } else {
+    revealEls.forEach(function(el){ el.classList.add("in"); });
+  }
+  var counters = document.querySelectorAll("[data-count]");
+  function animateCount(el){
+    var target = parseInt(el.getAttribute("data-count"), 10) || 0;
+    if (reduced || target === 0) { el.textContent = String(target); return; }
+    var start = null;
+    function step(ts){
+      if (!start) start = ts;
+      var p = Math.min(1, (ts - start) / 900);
+      el.textContent = String(Math.round(target * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+  if ("IntersectionObserver" in window) {
+    var cio = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if (en.isIntersecting) { animateCount(en.target); cio.unobserve(en.target); }
+      });
+    }, { root: pane, threshold: 0.4 });
+    counters.forEach(function(el){ cio.observe(el); });
+  } else {
+    counters.forEach(animateCount);
+  }
+
+  /* ---------- kinetic verification rotator (hero meta) ---------- */
+  var rotator = document.getElementById("rotator");
+  if (rotator && !reduced) {
+    var rotWords = ["inspected", "executed", "tested"];
+    var rotIdx = 0;
+    setInterval(function(){
+      rotIdx = (rotIdx + 1) % rotWords.length;
+      rotator.classList.add("swap");
+      setTimeout(function(){
+        rotator.textContent = rotWords[rotIdx];
+        rotator.classList.remove("swap");
+      }, 220);
+    }, 2400);
   }
 })();
 </script>

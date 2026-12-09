@@ -3226,19 +3226,34 @@ mod tests {
         .unwrap();
         make_executable(&wrapper).unwrap();
 
-        let output = std::process::Command::new(&wrapper)
-            .args([
-                "-Wl,-Bdynamic",
-                "-ldl",
-                "-llog",
-                "-lm",
-                "-lc",
-                "-lunwind",
-                "-nodefaultlibs",
-                "-pie",
-            ])
-            .output()
-            .expect("run wrapper");
+        // A just-written script can briefly reject exec with ETXTBSY
+        // (errno 26) on busy runners; retry the spawn a few times.
+        let mut spawned = None;
+        for _ in 0..25 {
+            match std::process::Command::new(&wrapper)
+                .args([
+                    "-Wl,-Bdynamic",
+                    "-ldl",
+                    "-llog",
+                    "-lm",
+                    "-lc",
+                    "-lunwind",
+                    "-nodefaultlibs",
+                    "-pie",
+                ])
+                .output()
+            {
+                Ok(out) => {
+                    spawned = Some(out);
+                    break;
+                }
+                Err(e) if e.raw_os_error() == Some(26) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("run wrapper: {e}"),
+            }
+        }
+        let output = spawned.expect("run wrapper after ETXTBSY retries");
         assert!(
             output.status.success(),
             "stderr: {}",
