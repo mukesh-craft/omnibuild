@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mukesh-craft/Flint
-          ref: a592b78d9fec52952d63e9dea75f2b2e609c419d
+          ref: fe9169357f7ff83357f43d8531653e2373e41fb4
           path: flint
       - name: Build Flint (pinned)
         working-directory: flint
@@ -122,7 +122,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mukesh-craft/Flint
-          ref: a592b78d9fec52952d63e9dea75f2b2e609c419d
+          ref: fe9169357f7ff83357f43d8531653e2373e41fb4
           path: flint
       - name: Build Flint (pinned)
         working-directory: flint
