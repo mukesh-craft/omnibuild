@@ -1236,12 +1236,22 @@ impl Adapter for PythonAdapter {
             spec.arg("-m");
             spec.arg("unittest");
             spec.arg("discover");
+            // Discover from tests/ when present: `discover -s .` does not
+            // descend into a non-package tests/ directory (0 tests ran,
+            // which is a silent pass on old Pythons and exit 5 on 3.12+).
+            let start_dir = if context.root.join("tests").is_dir() {
+                "tests"
+            } else {
+                "."
+            };
             spec.arg("-s");
-            spec.arg(".");
+            spec.arg(start_dir);
             spec.arg("-p");
             spec.arg("test_*.py");
-            spec.arg("-t");
-            spec.arg(".");
+            if start_dir == "." {
+                spec.arg("-t");
+                spec.arg(".");
+            }
         }
         spec.timeout(context.timeout);
         Ok(Some(spec))
