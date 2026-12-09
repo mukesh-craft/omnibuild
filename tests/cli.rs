@@ -890,6 +890,168 @@ fn release_builds_and_executes_flint_wasi_target_when_tools_are_available() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn release_executes_project_in_subdirectory_when_path_is_relative() {
+    // Regression for #1: artifact paths derived from a relative --path
+    // must not be re-resolved against project_root when spawning.
+    let workspace = temp_project("release-subdir");
+    let inner = workspace.join("inner");
+    fs::create_dir_all(inner.join("src")).unwrap();
+    fs::copy(fixture("rust-hello/Cargo.toml"), inner.join("Cargo.toml")).unwrap();
+    fs::copy(fixture("rust-hello/src/main.rs"), inner.join("src/main.rs")).unwrap();
+
+    let output = Command::new(binary())
+        .current_dir(&workspace)
+        .args(["release", "--path", "inner", "--format", "json"])
+        .output()
+        .expect("run omnibuild");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "executed");
+    let artifact = result["artifact"]["path"].as_str().expect("artifact path");
+    assert!(
+        Path::new(artifact).is_absolute(),
+        "artifact should be absolute: {artifact}"
+    );
+    assert!(
+        Path::new(artifact).is_file(),
+        "artifact missing: {artifact}"
+    );
+    let _ = fs::remove_dir_all(&workspace);
+}
+
+fn failing_rust_project(tag: &str) -> PathBuf {
+    let dir = temp_project(tag);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::copy(fixture("rust-hello/Cargo.toml"), dir.join("Cargo.toml")).unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { std::process::exit(3); }\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn failed_smoke_run_keeps_artifact_in_manifest() {
+    let dir = failing_rust_project("release-run-fails");
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        !output.status.success(),
+        "failing artifact must fail the build"
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "failed");
+    assert_eq!(result["level"], "inspected");
+    let artifact = result["artifact"]["path"]
+        .as_str()
+        .expect("artifact must be kept");
+    assert!(
+        Path::new(artifact).is_file(),
+        "artifact missing: {artifact}"
+    );
+    assert_eq!(result["run"]["success"], false);
+    let checks = result["checks"].as_array().expect("checks");
+    assert!(
+        checks
+            .iter()
+            .any(|check| check["name"] == "artifact execution" && check["passed"] == false)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_run_flag_opts_out_of_smoke_run_but_keeps_inspection() {
+    let dir = failing_rust_project("release-no-run");
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--no-run",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "inspected");
+    assert!(
+        result["run"].is_null(),
+        "no run expected: {}",
+        result["run"]
+    );
+    let artifact = result["artifact"]["path"].as_str().expect("artifact path");
+    assert!(Path::new(artifact).is_file());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn run_artifact_false_in_config_opts_out_of_smoke_run() {
+    let dir = failing_rust_project("release-config-no-run");
+    fs::write(dir.join("omnibuild.yaml"), "version: 1\nverification:\n  run_tests: true\n  run_artifact: false\n  require_target_execution: false\n").unwrap();
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "inspected");
+    assert!(result["run"].is_null());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn no_run_conflicts_with_require_target_execution() {
+    let dir = failing_rust_project("release-require-conflict");
+    fs::write(
+        dir.join("omnibuild.yaml"),
+        "version: 1\nverification:\n  require_target_execution: true\n",
+    )
+    .unwrap();
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--no-run",
+        "--format",
+        "json",
+    ]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("require_target_execution"),
+        "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn flintc_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FLINTC").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));

@@ -60,6 +60,19 @@ pub fn run(
     report: &DetectionReport,
     targets: &[&'static TargetSpec],
 ) -> Result<BuildRun> {
+    if config.verification.require_target_execution && !config.verification.should_run_artifact() {
+        anyhow::bail!(
+            "verification.require_target_execution is true but artifact execution is disabled; set run_tests/run_artifact to true (and do not pass --no-run) or set require_target_execution to false"
+        );
+    }
+    // Canonicalize the source once: every path derived from it (work dir,
+    // artifact destination, cache root) is then absolute, so adapters and
+    // the smoke-run can safely pass those paths to child processes whose
+    // cwd is the project root. With a relative `--path`, a destination
+    // like `src-tauri/dist/...` would otherwise be re-resolved against
+    // `src-tauri/` by the child and double-prefixed (issues #1/#4).
+    let source_buf = absolutize_path(source);
+    let source = source_buf.as_path();
     let primary = plan::primary_project(report)
         .ok_or_else(|| anyhow!("no supported project detected in {}", report.source))?;
     let project_root = if primary.root == "." {
@@ -155,7 +168,15 @@ pub fn run(
 
         let result = match build_result {
             Ok(built) => {
-                let inspection = verify::inspect(&built.artifact, spec)?;
+                // Adapter artifact paths are built from the (possibly
+                // relative) source path, i.e. relative to the invocation
+                // directory. The smoke-run below spawns with
+                // `project_root` as cwd, so a relative artifact would be
+                // resolved against project_root and double-prefixed
+                // (e.g. `src-tauri/src-tauri/dist/...`). Absolutize first.
+                let artifact_path = absolutize_path(&built.artifact);
+                let inspection = verify::inspect(&artifact_path, spec)?;
+                let mut checks = inspection.checks.clone();
                 let mut status = "success";
                 let mut level = if inspection.passed() {
                     "inspected"
@@ -170,30 +191,67 @@ pub fn run(
                 }
 
                 let mut run_record = None;
-                if status == "success"
-                    && config.verification.run_tests
-                    && let Some(mut run_spec) =
-                        runtime_command(spec, &built.artifact, &project_root)
-                {
-                    run_spec.timeout(timeout);
-                    let run_log = work_dir.join("run.log");
-                    match exec::run(&run_spec, &run_log) {
-                        Ok(output) => {
-                            if output.success {
-                                level = "executed";
-                            } else {
-                                status = "failed";
-                                error = Some(format!(
-                                    "artifact exited with code {:?}",
-                                    output.exit_code
-                                ));
+                if status == "success" && config.verification.should_run_artifact() {
+                    match runtime_command(spec, &artifact_path, &project_root) {
+                        Some(mut run_spec) => {
+                            run_spec.timeout(timeout);
+                            let run_log = work_dir.join("run.log");
+                            match exec::run(&run_spec, &run_log) {
+                                Ok(output) => {
+                                    if output.success {
+                                        level = "executed";
+                                        checks.push(VerificationCheck {
+                                            name: "artifact execution".to_string(),
+                                            passed: true,
+                                            detail: format!(
+                                                "exited with code {:?}",
+                                                output.exit_code
+                                            ),
+                                        });
+                                    } else {
+                                        status = "failed";
+                                        error = Some(format!(
+                                            "artifact exited with code {:?} (artifact kept in manifest; level={level})",
+                                            output.exit_code
+                                        ));
+                                        checks.push(VerificationCheck {
+                                            name: "artifact execution".to_string(),
+                                            passed: false,
+                                            detail: format!(
+                                                "exited with code {:?}",
+                                                output.exit_code
+                                            ),
+                                        });
+                                    }
+                                    run_record = Some(CommandRecord::from(&output));
+                                }
+                                Err(run_error) => {
+                                    status = "failed";
+                                    error = Some(format!(
+                                        "could not run artifact: {run_error:#} (artifact kept in manifest; level={level})"
+                                    ));
+                                    checks.push(VerificationCheck {
+                                        name: "artifact execution".to_string(),
+                                        passed: false,
+                                        detail: format!("could not run artifact: {run_error:#}"),
+                                    });
+                                    run_record = Some(failed_spawn_record(&run_spec, &run_log));
+                                }
                             }
-                            run_record = Some(CommandRecord::from(&output));
                         }
-                        Err(run_error) => {
+                        None if config.verification.require_target_execution => {
                             status = "failed";
-                            error = Some(format!("could not run artifact: {run_error:#}"));
+                            error = Some(missing_runtime_error(spec));
+                            checks.push(VerificationCheck {
+                                name: "artifact execution".to_string(),
+                                passed: false,
+                                detail: format!(
+                                    "required by verification.require_target_execution but no runtime is available for `{}` on this host",
+                                    spec.id
+                                ),
+                            });
                         }
+                        None => {}
                     }
                 }
 
@@ -215,7 +273,7 @@ pub fn run(
                         toolchain: built.toolchain.clone(),
                         created_at_unix: 0,
                     };
-                    cache_store.store(key, &built.artifact, entry)?;
+                    cache_store.store(key, &artifact_path, entry)?;
                 }
 
                 TargetResult {
@@ -224,7 +282,7 @@ pub fn run(
                     status: status.to_string(),
                     level: level.to_string(),
                     artifact: Some(inspection.artifact.clone()),
-                    checks: inspection.checks.clone(),
+                    checks,
                     commands: built.commands.iter().map(CommandRecord::from).collect(),
                     run: run_record,
                     toolchain: built.toolchain.clone(),
@@ -320,6 +378,42 @@ pub fn run(
     })
 }
 
+/// Resolve a possibly-relative artifact path against the invocation
+/// directory (the process cwd), not against the child cwd used for the
+/// smoke-run. Existing files are canonicalized; missing ones are joined
+/// onto the current directory so the result is still absolute.
+fn absolutize_path(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return canonical;
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn failed_spawn_record(spec: &CommandSpec, log: &Path) -> CommandRecord {
+    CommandRecord {
+        program: spec.program.display().to_string(),
+        args: spec.args.clone(),
+        cwd: spec.cwd.display().to_string(),
+        exit_code: None,
+        success: false,
+        timed_out: false,
+        duration_ms: 0,
+        log: log.display().to_string(),
+    }
+}
+
+fn missing_runtime_error(spec: &TargetSpec) -> String {
+    format!(
+        "target execution is required (verification.require_target_execution=true) but no runtime is available for `{}` on this host; install qemu-x86_64/wasmtime as appropriate, or set verification.run_artifact: false with require_target_execution: false (artifact kept in manifest; level=inspected)",
+        spec.id
+    )
+}
+
 fn runtime_command(spec: &TargetSpec, artifact: &Path, cwd: &Path) -> Option<CommandSpec> {
     let host = target::host();
     let same_platform = host
@@ -404,5 +498,49 @@ fn sanitize(name: &str) -> String {
         "project".to_string()
     } else {
         trimmed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolutize_path_makes_relative_paths_absolute() {
+        let absolute = absolutize_path(Path::new("src-tauri/dist/app/linux-x86_64/app"));
+        assert!(absolute.is_absolute(), "{absolute:?} should be absolute");
+        assert!(absolute.ends_with("src-tauri/dist/app/linux-x86_64/app"));
+        let already = absolutize_path(Path::new("/tmp/app"));
+        assert_eq!(already, PathBuf::from("/tmp/app"));
+    }
+
+    #[test]
+    fn absolutize_path_keeps_existing_file_reachable() {
+        let resolved = absolutize_path(Path::new("Cargo.toml"));
+        assert!(resolved.is_absolute());
+        assert!(resolved.is_file(), "{resolved:?} should exist");
+    }
+
+    #[test]
+    fn failed_spawn_record_preserves_program_and_log() {
+        let mut spec = CommandSpec::new(
+            PathBuf::from("src-tauri/dist/app/app"),
+            PathBuf::from("src-tauri"),
+        );
+        spec.arg("--smoke");
+        let record = failed_spawn_record(&spec, Path::new("dist/app/run.log"));
+        assert!(!record.success);
+        assert_eq!(record.exit_code, None);
+        assert_eq!(record.program, "src-tauri/dist/app/app");
+        assert_eq!(record.args, vec!["--smoke".to_string()]);
+        assert!(record.log.ends_with("run.log"));
+    }
+
+    #[test]
+    fn missing_runtime_error_names_require_flag() {
+        let spec = target::by_id("windows-x86_64").expect("windows target");
+        let error = missing_runtime_error(spec);
+        assert!(error.contains("require_target_execution"));
+        assert!(error.contains("windows-x86_64"));
     }
 }

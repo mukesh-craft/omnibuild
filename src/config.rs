@@ -52,7 +52,19 @@ pub struct VerificationConfig {
     pub inspect_binary: bool,
     pub check_dependencies: bool,
     pub run_tests: bool,
+    /// Smoke-run the produced artifact when a runtime is available.
+    /// Set to `false` (or pass `--no-run`) to inspect without executing,
+    /// e.g. for GUI apps in headless CI. `run_tests` is the legacy gate;
+    /// both must be true for a run to happen.
+    pub run_artifact: bool,
     pub require_target_execution: bool,
+}
+
+impl VerificationConfig {
+    /// Whether a smoke-run of the artifact should be attempted at all.
+    pub fn should_run_artifact(&self) -> bool {
+        self.run_tests && self.run_artifact
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,6 +140,7 @@ impl Default for VerificationConfig {
             inspect_binary: true,
             check_dependencies: true,
             run_tests: true,
+            run_artifact: true,
             require_target_execution: false,
         }
     }
@@ -179,12 +192,17 @@ impl Config {
         if self.artifacts.directory.trim().is_empty() {
             bail!("artifacts.directory must not be empty");
         }
+        if self.verification.require_target_execution && !self.verification.should_run_artifact() {
+            bail!(
+                "verification.require_target_execution is true but artifact execution is disabled; set run_tests/run_artifact to true (and do not pass --no-run) or set require_target_execution to false"
+            );
+        }
         Ok(())
     }
 
     pub fn sample(name: &str) -> String {
         format!(
-            "version: 1\n\nproject:\n  name: {name}\n  source: .\n\nbuild:\n  system: auto\n  mode: release\n  timeout_secs: 1800\n\ntargets: []\n\ntoolchains:\n  strategy: auto\n  pin_versions: true\n\nworkers:\n  strategy: auto\n  allow_remote: true\n\nverification:\n  inspect_binary: true\n  check_dependencies: true\n  run_tests: true\n  require_target_execution: false\n\ncache:\n  enabled: true\n\nartifacts:\n  directory: dist/\n  generate_manifest: true\n"
+            "version: 1\n\nproject:\n  name: {name}\n  source: .\n\nbuild:\n  system: auto\n  mode: release\n  timeout_secs: 1800\n\ntargets: []\n\ntoolchains:\n  strategy: auto\n  pin_versions: true\n\nworkers:\n  strategy: auto\n  allow_remote: true\n\nverification:\n  inspect_binary: true\n  check_dependencies: true\n  run_tests: true\n  run_artifact: true\n  require_target_execution: false\n\ncache:\n  enabled: true\n\nartifacts:\n  directory: dist/\n  generate_manifest: true\n"
         )
     }
 }
@@ -211,6 +229,40 @@ mod tests {
     fn unknown_target_is_rejected() {
         let mut config = Config::default();
         config.targets.push("mips-unknown".to_string());
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn run_artifact_defaults_to_enabled_and_can_be_disabled() {
+        let config = Config::default();
+        assert!(config.verification.run_artifact);
+        assert!(config.verification.should_run_artifact());
+
+        let text = "version: 1\nverification:\n  run_tests: true\n  run_artifact: false\n";
+        let parsed: Config = serde_yaml_ng::from_str(text).expect("yaml parses");
+        assert!(!parsed.verification.run_artifact);
+        assert!(!parsed.verification.should_run_artifact());
+        parsed.validate().expect("run_artifact opt-out is valid");
+
+        let sample: Config =
+            serde_yaml_ng::from_str(&Config::sample("demo")).expect("sample parses");
+        assert!(sample.verification.run_artifact);
+    }
+
+    #[test]
+    fn require_target_execution_conflicts_with_run_opt_out() {
+        let mut config = Config::default();
+        config.verification.require_target_execution = true;
+        config.verification.run_artifact = false;
+        let error = config.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("require_target_execution"),
+            "unexpected error: {error}"
+        );
+
+        let mut config = Config::default();
+        config.verification.require_target_execution = true;
+        config.verification.run_tests = false;
         assert!(config.validate().is_err());
     }
 }

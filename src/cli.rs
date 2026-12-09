@@ -99,6 +99,10 @@ struct PlanArgs {
     #[arg(long)]
     all: bool,
 
+    /// Do not smoke-run artifacts (inspect only; for GUI/headless apps)
+    #[arg(long = "no-run")]
+    no_run: bool,
+
     /// Maximum directory depth to scan
     #[arg(long, default_value_t = 4)]
     depth: usize,
@@ -132,6 +136,10 @@ struct BuildArgs {
     /// Build every supported target
     #[arg(long)]
     all: bool,
+
+    /// Do not smoke-run the artifact (inspect only; for GUI/headless apps)
+    #[arg(long = "no-run")]
+    no_run: bool,
 
     /// Maximum directory depth to scan
     #[arg(long, default_value_t = 4)]
@@ -205,7 +213,8 @@ fn execute_targets(args: TargetsArgs) -> Result<()> {
 }
 
 fn execute_plan(args: PlanArgs) -> Result<()> {
-    let (source, config, _config_path) = load_context(args.path.clone(), args.config.clone())?;
+    let (source, mut config, _config_path) = load_context(args.path.clone(), args.config.clone())?;
+    apply_no_run(&mut config, args.no_run)?;
     ensure_dir(&source)?;
     let report = detect::detect(&source, args.depth)?;
     let targets = select_targets(&args.targets, args.all, &config)?;
@@ -219,7 +228,8 @@ fn execute_plan(args: PlanArgs) -> Result<()> {
 }
 
 fn execute_build(args: BuildArgs, release: bool) -> Result<()> {
-    let (source, config, _config_path) = load_context(args.path.clone(), args.config.clone())?;
+    let (source, mut config, _config_path) = load_context(args.path.clone(), args.config.clone())?;
+    apply_no_run(&mut config, args.no_run)?;
     ensure_dir(&source)?;
     let report = detect::detect(&source, args.depth)?;
     let targets = select_targets(&args.targets, args.all, &config)?;
@@ -250,7 +260,8 @@ fn execute_build(args: BuildArgs, release: bool) -> Result<()> {
 }
 
 fn execute_package(args: BuildArgs) -> Result<()> {
-    let (source, config, _config_path) = load_context(args.path.clone(), args.config.clone())?;
+    let (source, mut config, _config_path) = load_context(args.path.clone(), args.config.clone())?;
+    apply_no_run(&mut config, args.no_run)?;
     ensure_dir(&source)?;
     let report = detect::detect(&source, args.depth)?;
     let targets = select_targets(&args.targets, args.all, &config)?;
@@ -287,6 +298,13 @@ fn execute_doctor(args: DoctorArgs) -> Result<()> {
         OutputFormat::Yaml => print_yaml(&report)?,
     }
     Ok(())
+}
+
+fn apply_no_run(config: &mut Config, no_run: bool) -> Result<()> {
+    if no_run {
+        config.verification.run_artifact = false;
+    }
+    config.validate()
 }
 
 fn load_context(
@@ -408,10 +426,11 @@ fn print_plan_text(plan: &plan::BuildPlan) {
     println!("Root      {}", plan.project.root);
     println!("Build     {}", plan.build_mode);
     println!(
-        "Verify    inspect={} dependencies={} tests={} require_target_execution={}",
+        "Verify    inspect={} dependencies={} tests={} run_artifact={} require_target_execution={}",
         plan.verification.inspect_binary,
         plan.verification.check_dependencies,
         plan.verification.run_tests,
+        plan.verification.run_artifact,
         plan.verification.require_target_execution
     );
     println!();

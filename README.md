@@ -484,6 +484,15 @@ Execution is a separate step. It is never inferred from inspection. Native targe
 directly; `linux-x86_64-musl` can run through `qemu-x86_64`; WASI runs through
 `wasmtime`. On a host that cannot run the target, OmniBuild stops at `inspected`.
 
+The smoke-run can be opted out of for GUI apps or headless CI, where there may be no
+display to run against: set `verification.run_artifact: false` in `omnibuild.yaml` (or
+pass `--no-run` to `build`/`release`/`package`). Inspection still runs and the level
+stays `inspected`. `verification.require_target_execution: true` enforces execution:
+building without an available runtime, a failed run, or combining it with
+`run_artifact: false`/`--no-run` fails the target. When a run does fail, the verified
+artifact (path, SHA-256, inspection checks) is still recorded in the manifest at level
+`inspected`, together with a failed `artifact execution` check and the run record.
+
 ### Cache and reproducibility
 
 The cache key is derived from the source tree (excluding build outputs and the cache
@@ -561,6 +570,8 @@ targets: []           # empty means host target
 
 verification:
   run_tests: true     # runs the artifact as a smoke test, not the test suite
+  run_artifact: true  # false (or --no-run) inspects without smoke-running, e.g. GUI apps in headless CI
+  require_target_execution: false  # true fails when no runtime can execute the artifact
 
 cache:
   enabled: true
@@ -572,9 +583,10 @@ artifacts:
 
 Some generated fields are parsed but not enforced yet: `build.system`,
 `toolchains`, `workers`, `verification.inspect_binary`,
-`verification.check_dependencies`, `verification.require_target_execution` and
+`verification.check_dependencies` and
 `artifacts.generate_manifest`. They are kept in the file so the schema can grow without
-breaking existing configurations.
+breaking existing configurations. `verification.run_tests`, `verification.run_artifact`
+(and `--no-run`) and `verification.require_target_execution` are enforced.
 
 ## Installation requirements
 
