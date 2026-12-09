@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -20,7 +21,15 @@ jobs:
         with:
           version: 0.17.0
       - uses: bytecodealliance/actions/wasmtime/setup@v1
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qemu-user clang llvm python3 make
+      - name: Install LLVM 20 toolchain (apt.llvm.org)
+        # Pinned Flint needs LLVM 20 headers (AbsoluteSymbols.h is not
+        # in distro LLVM 18 packages); matches the macOS llvm@20 pin.
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb https://apt.llvm.org/noble/ llvm-toolchain-noble-20 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qemu-user clang-20 llvm-20-dev python3 make
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
         with:
           repository: mukesh-craft/Flint

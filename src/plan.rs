@@ -1068,6 +1068,11 @@ mod tests {
             return;
         }
         let android = target::by_id("android-arm64").unwrap();
+        if crate::toolchain::android_ndk_lib_dir(android).is_some() {
+            // An NDK is installed (e.g. GitHub macOS images ship one);
+            // BLOCKED is only the no-NDK expectation.
+            return;
+        }
         let readiness = target_readiness_for_project(android, "Cargo", false);
         if !crate::toolchain::check_tool("cargo", None, None).available
             || !crate::toolchain::check_tool("zig", None, None).available
