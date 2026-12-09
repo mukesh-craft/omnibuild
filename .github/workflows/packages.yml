@@ -164,7 +164,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          find dist -type f \( -name '*.deb' -o -name '*.nupkg' \) -print0 |
-            xargs -0 gh release upload "${{ inputs.release_tag }}" \
+          # Upload only the built packages. Searching all of dist/ would
+          # also match the .deb copies inside the APT repo pool/
+          # directory, giving gh duplicate asset names (exit 123).
+          uploaded=0
+          for f in dist/debs/*.deb dist/packages/*.nupkg; do
+            [ -f "$f" ] || continue
+            gh release upload "${{ inputs.release_tag }}" "$f" \
               --repo "${{ github.repository }}" \
               --clobber
+            uploaded=$((uploaded + 1))
+          done
+          echo "uploaded $uploaded package file(s)"
+          [ "$uploaded" -gt 0 ]
