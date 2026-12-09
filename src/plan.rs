@@ -336,6 +336,37 @@ pub fn target_readiness_for_project(
                     }
                     let linker = if spec.os == "wasi" {
                         None
+                    } else if spec.os == "android" {
+                        // The NDK clang driver can link Android without zig.
+                        match toolchain::android_ndk_clang(spec, false) {
+                            Some(path) => Some(ToolCheck {
+                                tool: "android-ndk-clang".to_string(),
+                                available: true,
+                                path: Some(path.display().to_string()),
+                                hint: None,
+                            }),
+                            None => Some(toolchain::check_tool(
+                                "zig",
+                                None,
+                                Some(&toolchain::install_hint("zig")),
+                            )),
+                        }
+                    } else if spec.os == "windows" && spec.arch == "aarch64" {
+                        // gnullvm needs an LLVM-MinGW clang linker; zig cc
+                        // (MinGW-gnu/msvcrt flavor) cannot link it.
+                        match toolchain::find_llvm_mingw(spec.arch) {
+                            Some(mingw) => Some(ToolCheck {
+                                tool: "llvm-mingw-clang".to_string(),
+                                available: true,
+                                path: Some(mingw.clang.display().to_string()),
+                                hint: None,
+                            }),
+                            None => Some(toolchain::check_tool(
+                                "zig",
+                                None,
+                                Some(&toolchain::install_hint("zig")),
+                            )),
+                        }
                     } else {
                         Some(toolchain::check_tool(
                             "zig",
@@ -448,29 +479,47 @@ pub fn target_readiness_for_project(
                             )),
                         )
                     } else if spec.os == "android" {
-                        // Battle-test finding: android cross links always
-                        // fail without an NDK sysroot (zig cannot provide
-                        // Android libc; rustc's raw-dylibs stubs are empty
-                        // without the NDK), yet plan said READY.
-                        (
-                            ReadinessStatus::Blocked,
-                            Some(
-                                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs), which zig cannot provide; run OmniBuild on Android (Termux) instead"
-                                    .to_string(),
+                        // Android linking needs the NDK sysroot stubs
+                        // (libdl/liblog/libm/libc): zig cannot provide
+                        // Android libc and rustc's raw-dylibs are empty
+                        // without the NDK. READY only when detected.
+                        match toolchain::android_ndk_lib_dir(spec) {
+                            Some(dir) => (
+                                ReadinessStatus::Ready,
+                                Some(format!(
+                                    "builds Android with the NDK sysroot at {}",
+                                    dir.display()
+                                )),
                             ),
-                        )
+                            None => (
+                                ReadinessStatus::Blocked,
+                                Some(
+                                    "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs): set ANDROID_NDK_HOME or install the NDK under $ANDROID_SDK_ROOT/ndk, or run OmniBuild on Android (Termux) instead"
+                                        .to_string(),
+                                ),
+                            ),
+                        }
                     } else if spec.os == "windows" && spec.arch == "aarch64" {
-                        // Battle-test finding: rustc's gnullvm target expects
-                        // an LLVM-MinGW lld-link/ucrt flavor, while zig cc
-                        // provides a MinGW-gnu (msvcrt) link; the result is
-                        // undefined CRT/unwind symbols. Tier3 experimental.
-                        (
-                            ReadinessStatus::Experimental,
-                            Some(
-                                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; zig cc provides a MinGW-gnu link, which leaves CRT/unwind symbols undefined"
-                                    .to_string(),
+                        // rustc's gnullvm target expects an LLVM-MinGW
+                        // (lld-link/ucrt) flavor; zig cc provides a
+                        // MinGW-gnu (msvcrt) link and leaves CRT/unwind
+                        // symbols undefined. Ready only with LLVM-MinGW.
+                        match toolchain::find_llvm_mingw(spec.arch) {
+                            Some(mingw) => (
+                                ReadinessStatus::Ready,
+                                Some(format!(
+                                    "builds with LLVM-MinGW clang at {} (gnullvm)",
+                                    mingw.clang.display()
+                                )),
                             ),
-                        )
+                            None => (
+                                ReadinessStatus::Experimental,
+                                Some(
+                                    "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; install LLVM-MinGW (or set LLVM_MINGW_DIR) — zig cc provides a MinGW-gnu link, which leaves CRT/unwind symbols undefined"
+                                        .to_string(),
+                                ),
+                            ),
+                        }
                     } else if spec.os == "macos" {
                         (
                             ReadinessStatus::Ready,

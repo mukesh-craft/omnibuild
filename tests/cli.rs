@@ -1422,6 +1422,80 @@ fn bare_invocation_prints_help_and_exits_zero() {
     assert!(stdout.contains("Usage:"), "help missing: {stdout}");
 }
 
+#[test]
+fn release_inspects_android_with_ndk_when_available() {
+    // Issue #6: with an NDK sysroot present, android cross must link
+    // (NDK clang driver or zig + NDK stub dir) and inspect as ELF.
+    let ndk_env = ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME"]
+        .iter()
+        .any(|var| std::env::var_os(var).is_some_and(|v| !v.is_empty()));
+    if !ndk_env {
+        return;
+    }
+    let dir = temp_project("release-android-ndk");
+    rust_project_files(&dir, "fn main() { println!(\"hello\"); }\n");
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "android-arm64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["artifact"]["format"], "ELF");
+    assert_eq!(result["artifact"]["architecture"], "aarch64");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn release_inspects_windows_arm64_with_llvm_mingw_when_available() {
+    // Issue #7: gnullvm needs LLVM-MinGW clang; without it plan reports
+    // Experimental and this test skips.
+    let has_llvm_mingw = std::env::var_os("LLVM_MINGW_DIR")
+        .map(|dir| {
+            Path::new(&dir)
+                .join("bin/aarch64-w64-mingw32-clang")
+                .is_file()
+        })
+        .unwrap_or(false)
+        || which::which("aarch64-w64-mingw32-clang").is_ok();
+    if !has_llvm_mingw || std::env::consts::OS == "windows" {
+        return;
+    }
+    let dir = temp_project("release-windows-arm64");
+    rust_project_files(&dir, "fn main() { println!(\"hello\"); }\n");
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "windows-arm64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["artifact"]["format"], "PE");
+    assert_eq!(result["artifact"]["architecture"], "aarch64");
+    let _ = fs::remove_dir_all(&dir);
+}
 fn flintc_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FLINTC").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));

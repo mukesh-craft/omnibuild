@@ -72,14 +72,21 @@ impl Adapter for CargoAdapter {
                 context.target.rust_triple
             );
         }
-        if cross && context.target.os == "windows" && context.target.arch == "aarch64" {
+        if cross
+            && context.target.os == "windows"
+            && context.target.arch == "aarch64"
+            && toolchain::find_llvm_mingw(context.target.arch).is_none()
+        {
             bail!(
-                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; zig cc provides a MinGW-gnu link instead"
+                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; install LLVM-MinGW or set LLVM_MINGW_DIR (zig cc provides a MinGW-gnu link instead)"
             );
         }
-        if cross && context.target.os == "android" {
+        if cross
+            && context.target.os == "android"
+            && toolchain::android_ndk_lib_dir(context.target).is_none()
+        {
             bail!(
-                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs), which zig cannot provide; run OmniBuild on Android (Termux) instead"
+                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs): set ANDROID_NDK_HOME or install the NDK under $ANDROID_SDK_ROOT/ndk, or run OmniBuild on Android (Termux) instead"
             );
         }
         if build_std && wasi {
@@ -1446,7 +1453,7 @@ const WINDOWS_LIB_SEARCH_FN: &str = r#"search_lib_dirs() {
   IFS=:
   for _sl_dir in $_sl_dirs; do
     [ -n "$_sl_dir" ] || continue
-    for _sl_cand in "${_sl_name}" "lib${_sl_name}.a" "lib${_sl_name}.dll.a" "${_sl_name}.a" "${_sl_name}.lib" "lib${_sl_name}.lib"; do
+    for _sl_cand in "${_sl_name}" "lib${_sl_name}.a" "lib${_sl_name}.dll.a" "${_sl_name}.a" "${_sl_name}.lib" "lib${_sl_name}.lib" "lib${_sl_name}.so" "${_sl_name}.so"; do
       if [ -f "$_sl_dir/$_sl_cand" ]; then IFS=$_sl_oldifs; printf '%s' "$_sl_dir/$_sl_cand"; return 0; fi
     done
     case "$_sl_name" in
@@ -1466,6 +1473,10 @@ find_windows_lib() {
     synchronization|*.dll|*.*.*) search_lib_dirs "$1" "$extra_lib_dirs" ;;
     *) return 1 ;;
   esac
+}
+find_android_lib() {
+  if search_lib_dirs "$1" "$ldirs"; then return 0; fi
+  search_lib_dirs "$1" "$extra_lib_dirs"
 }
 "#;
 
@@ -1510,7 +1521,7 @@ const WINDOWS_LINKER_TRANSFORMS: &str = r#"    -Wl,*.def) set -- "$@" "${arg#-Wl
     -l)
       if [ "$#" -gt 0 ]; then
         _lname=$1; shift; i=$((i+1))
-        _resolved=$(find_windows_lib "$_lname")
+        _resolved=$(find_lib_for_target "$_lname")
         if [ -n "$_resolved" ]; then set -- "$@" "$_resolved"; else set -- "$@" "-l" "$_lname"; fi
       else
         set -- "$@" "-l"
@@ -1520,7 +1531,7 @@ const WINDOWS_LINKER_TRANSFORMS: &str = r#"    -Wl,*.def) set -- "$@" "${arg#-Wl
       case "$_lname" in
         :*) set -- "$@" "$arg" ;;
         *)
-          _resolved=$(find_windows_lib "$_lname")
+          _resolved=$(find_lib_for_target "$_lname")
           if [ -n "$_resolved" ]; then set -- "$@" "$_resolved"; else set -- "$@" "$arg"; fi ;;
       esac ;;
 "#;
@@ -1539,21 +1550,33 @@ const WINDOWS_LINKER_TRANSFORMS: &str = r#"    -Wl,*.def) set -- "$@" "${arg#-Wl
 ///   `synchronization`, which zig lacks entirely) also search the
 ///   host MinGW dirs in `extra_lib_dirs`.
 fn cross_linker_wrapper_script(
-    zig: &str,
+    program: &str,
     zig_triple: &str,
     os: &str,
     extra_lib_dirs: &[PathBuf],
 ) -> String {
-    let windows = os == "windows";
-    let filters = match os {
-        "windows" => {
-            "    -Wl,--fix-cortex-a53-843419|-nodefaultlibs|-Wl,-Bdynamic|-Wl,-Bstatic|-l:libpthread.a|-lmsvcrt|-lmingwex|-lmingw32|-lgcc) ;;\n    -lgcc_eh) set -- \"$@\" \"-lunwind\" ;;\n"
+    // An empty zig_triple means `program` is a direct driver (the NDK
+    // clang wrapper) that already encodes its target; invoke it bare.
+    let direct_driver = zig_triple.is_empty();
+    // Direct drivers (NDK clang, LLVM-MinGW clang) handle rustc's GNU
+    // arguments natively; the zig-oriented drops/translations would
+    // break their links, so they get a pure passthrough (minus the
+    // cortex-a53 fixup flag lld rejects).
+    let two_pass = !direct_driver && (os == "windows" || os == "android");
+    let filters = if direct_driver {
+        "    -Wl,--fix-cortex-a53-843419) ;;\n"
+    } else {
+        match os {
+            "windows" => {
+                "    -Wl,--fix-cortex-a53-843419|-nodefaultlibs|-Wl,-Bdynamic|-Wl,-Bstatic|-l:libpthread.a|-lmsvcrt|-lmingwex|-lmingw32|-lgcc) ;;\n    -lgcc_eh) set -- \"$@\" \"-lunwind\" ;;\n"
+            }
+            "android" => "    -Wl,--fix-cortex-a53-843419|-Wl,-Bdynamic|-Wl,-Bstatic) ;;\n",
+            "macos" => "    -Wl,--fix-cortex-a53-843419|-liconv) ;;\n",
+            _ => "    -Wl,--fix-cortex-a53-843419) ;;\n",
         }
-        "macos" => "    -Wl,--fix-cortex-a53-843419|-liconv) ;;\n",
-        _ => "    -Wl,--fix-cortex-a53-843419) ;;\n",
     };
     let mut body = String::from("#!/bin/sh\n");
-    if windows {
+    if two_pass {
         let joined = extra_lib_dirs
             .iter()
             .map(|path| path.display().to_string())
@@ -1567,20 +1590,78 @@ fn cross_linker_wrapper_script(
     body.push_str(&format!(
         "n=$#\ni=0\nwhile [ \"$i\" -lt \"$n\" ]; do\n  arg=$1\n  shift\n  case \"$arg\" in\n{filters}"
     ));
-    if windows {
-        body.push_str(WINDOWS_LINKER_TRANSFORMS);
+    if two_pass {
+        let find_fn = if os == "android" {
+            "find_android_lib"
+        } else {
+            "find_windows_lib"
+        };
+        body.push_str(&WINDOWS_LINKER_TRANSFORMS.replace("find_lib_for_target", find_fn));
     }
     body.push_str("    *) set -- \"$@\" \"$arg\" ;;\n  esac\n  i=$((i+1))\ndone\nexec ");
-    body.push_str(&shell_quote(zig));
-    for arg in ["cc", "-target", zig_triple] {
-        body.push(' ');
-        body.push_str(&shell_quote(arg));
+    body.push_str(&shell_quote(program));
+    if !direct_driver {
+        for arg in ["cc", "-target", zig_triple] {
+            body.push(' ');
+            body.push_str(&shell_quote(arg));
+        }
     }
     body.push_str(" \"$@\"\n");
     body
 }
 
+fn write_linker_script(context: &BuildContext<'_>, script: &str) -> Result<String> {
+    write_linker_script_as(context, script, "cargo-linker.sh")
+}
+
+fn write_linker_script_as(
+    context: &BuildContext<'_>,
+    script: &str,
+    file_name: &str,
+) -> Result<String> {
+    let link = context.work_dir.join(file_name);
+    fs::write(&link, script)
+        .with_context(|| format!("cannot write linker wrapper {}", link.display()))?;
+    make_executable(&link)?;
+    let link = fs::canonicalize(&link)
+        .with_context(|| format!("cannot resolve linker wrapper {}", link.display()))?;
+    Ok(link.display().to_string())
+}
+
 fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
+    if context.target.os == "android" {
+        // Prefer the NDK clang driver (it knows its sysroot); fall back
+        // to zig cc with the NDK stub dir as the -l search directory.
+        if let Some(clang) = toolchain::android_ndk_clang(context.target, false) {
+            let script =
+                cross_linker_wrapper_script(&clang.display().to_string(), "", "android", &[]);
+            return write_linker_script(context, &script);
+        }
+        let Some(ndk_lib) = toolchain::android_ndk_lib_dir(context.target) else {
+            bail!(
+                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs): set ANDROID_NDK_HOME or install the NDK under $ANDROID_SDK_ROOT/ndk, or run OmniBuild on Android (Termux) instead"
+            );
+        };
+        let program = zig_program_for_cross()?;
+        let script =
+            cross_linker_wrapper_script(&program, context.target.zig_triple, "android", &[ndk_lib]);
+        return write_linker_script(context, &script);
+    }
+    if context.target.os == "windows" && context.target.arch == "aarch64" {
+        // gnullvm: link through LLVM-MinGW's prefixed clang. The wrapper
+        // file is named `<prefix>-clang` so rustc detects the GNU CC
+        // linker flavor and passes GNU-style args (not lld-link flavor).
+        let Some(mingw) = toolchain::find_llvm_mingw(context.target.arch) else {
+            bail!(
+                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; install LLVM-MinGW or set LLVM_MINGW_DIR"
+            );
+        };
+        let prefix =
+            toolchain::windows_triple_prefix(context.target.arch).unwrap_or("aarch64-w64-mingw32");
+        let script =
+            cross_linker_wrapper_script(&mingw.clang.display().to_string(), "", "windows", &[]);
+        return write_linker_script_as(context, &script, &format!("{prefix}-clang"));
+    }
     let program = zig_program_for_cross()?;
     let mut extra_dirs = windows_extra_lib_dirs(context);
     if let Some(dir) = ensure_synchronization_import_lib(context, &program)
@@ -1594,13 +1675,7 @@ fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
         context.target.os,
         &extra_dirs,
     );
-    let link = context.work_dir.join("cargo-linker.sh");
-    fs::write(&link, &script)
-        .with_context(|| format!("cannot write linker wrapper {}", link.display()))?;
-    make_executable(&link)?;
-    let link = fs::canonicalize(&link)
-        .with_context(|| format!("cannot resolve linker wrapper {}", link.display()))?;
-    Ok(link.display().to_string())
+    write_linker_script(context, &script)
 }
 struct CrossTools {
     cc: String,
@@ -1632,9 +1707,15 @@ fn cross_cc_wrapper_script(zig: &str, lang: &str, zig_triple: &str) -> String {
     let mut body = String::from(
         "#!/bin/sh\nn=$#\ni=0\nwhile [ \"$i\" -lt \"$n\" ]; do\n  arg=$1\n  shift\n  case \"$arg\" in\n    -target|--target|-arch) if [ \"$#\" -gt 0 ]; then shift; i=$((i+1)); fi ;;\n    -target=*|--target=*|-arch=*) ;;\n    *) set -- \"$@\" \"$arg\" ;;\n  esac\n  i=$((i+1))\ndone\nexec ",
     );
-    for token in [zig, lang, "-target", zig_triple] {
-        body.push_str(&shell_quote(token));
-        body.push(' ');
+    // Empty lang = direct-driver mode (NDK clang): the binary name
+    // already encodes the target, so emit no subcommand or -target.
+    body.push_str(&shell_quote(zig));
+    body.push(' ');
+    if !lang.is_empty() {
+        for token in [lang, "-target", zig_triple] {
+            body.push_str(&shell_quote(token));
+            body.push(' ');
+        }
     }
     body.push_str("\"$@\"\n");
     body
@@ -1644,6 +1725,88 @@ fn write_cargo_cross_tools(
     context: &BuildContext<'_>,
     require_zig: bool,
 ) -> Result<Option<CrossTools>> {
+    // windows-aarch64 (gnullvm) with LLVM-MinGW: compile C with its
+    // prefixed clang (ucrt), not zig cc (msvcrt flavor mismatch).
+    if context.target.os == "windows"
+        && context.target.arch == "aarch64"
+        && let Some(mingw) = toolchain::find_llvm_mingw(context.target.arch)
+    {
+        let mut wrappers = Vec::new();
+        for (file, compiler) in [
+            ("cargo-cc.sh", &mingw.clang),
+            ("cargo-c++.sh", &mingw.clang_cxx),
+        ] {
+            let path = context.work_dir.join(file);
+            let script = cross_cc_wrapper_script(&compiler.display().to_string(), "", "");
+            fs::write(&path, script)
+                .with_context(|| format!("cannot write C cross wrapper {}", path.display()))?;
+            make_executable(&path)?;
+            wrappers.push(path);
+        }
+        let ar_path = context.work_dir.join("cargo-ar.sh");
+        let llvm_ar = mingw.root.join("bin/llvm-ar");
+        if llvm_ar.is_file() {
+            write_wrapper(&ar_path, &llvm_ar.display().to_string(), &[])?;
+        } else if let Some(zig_path) = toolchain::check_tool("zig", None, None).path {
+            write_wrapper(&ar_path, &zig_path, &["ar"])?;
+        } else if require_zig {
+            return Err(anyhow!("zig not found; install zig for Rust cross-linking"));
+        } else {
+            return Ok(None);
+        }
+        wrappers.push(ar_path);
+        let mut resolved = Vec::new();
+        for path in wrappers {
+            let canonical = fs::canonicalize(&path)
+                .with_context(|| format!("cannot resolve cross wrapper {}", path.display()))?;
+            resolved.push(canonical.display().to_string());
+        }
+        return Ok(Some(CrossTools {
+            cc: resolved[0].clone(),
+            cxx: resolved[1].clone(),
+            ar: resolved[2].clone(),
+        }));
+    }
+    // Android with an NDK: compile C/C++ with the NDK clang drivers
+    // (they know the sysroot headers); zig cc has no Android headers.
+    if context.target.os == "android"
+        && let Some(clang) = toolchain::android_ndk_clang(context.target, false)
+    {
+        let cxx_clang =
+            toolchain::android_ndk_clang(context.target, true).unwrap_or_else(|| clang.clone());
+        let mut wrappers = Vec::new();
+        for (file, compiler) in [("cargo-cc.sh", &clang), ("cargo-c++.sh", &cxx_clang)] {
+            let path = context.work_dir.join(file);
+            let script = cross_cc_wrapper_script(&compiler.display().to_string(), "", "");
+            fs::write(&path, script)
+                .with_context(|| format!("cannot write C cross wrapper {}", path.display()))?;
+            make_executable(&path)?;
+            wrappers.push(path);
+        }
+        let ar_path = context.work_dir.join("cargo-ar.sh");
+        let llvm_ar = clang.parent().map(|dir| dir.join("llvm-ar"));
+        if let Some(llvm_ar) = llvm_ar.filter(|path| path.is_file()) {
+            write_wrapper(&ar_path, &llvm_ar.display().to_string(), &[])?;
+        } else if let Some(zig_path) = toolchain::check_tool("zig", None, None).path {
+            write_wrapper(&ar_path, &zig_path, &["ar"])?;
+        } else if require_zig {
+            return Err(anyhow!("zig not found; install zig for Rust cross-linking"));
+        } else {
+            return Ok(None);
+        }
+        wrappers.push(ar_path);
+        let mut resolved = Vec::new();
+        for path in wrappers {
+            let canonical = fs::canonicalize(&path)
+                .with_context(|| format!("cannot resolve cross wrapper {}", path.display()))?;
+            resolved.push(canonical.display().to_string());
+        }
+        return Ok(Some(CrossTools {
+            cc: resolved[0].clone(),
+            cxx: resolved[1].clone(),
+            ar: resolved[2].clone(),
+        }));
+    }
     let zig = toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
     let Some(program) = zig.path else {
         return if require_zig {
@@ -2201,5 +2364,87 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn android_zig_linker_wrapper_resolves_ndk_stubs() {
+        let base =
+            std::env::temp_dir().join(format!("omnibuild-androidlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let ndk_lib = base.join("ndk-lib");
+        fs::create_dir_all(&ndk_lib).unwrap();
+        for name in [
+            "libdl.so",
+            "liblog.so",
+            "libm.so",
+            "libc.so",
+            "libunwind.so",
+        ] {
+            fs::write(ndk_lib.join(name), b"dummy").unwrap();
+        }
+        let fake = fake_zig_echo(&base);
+        let wrapper = base.join("cargo-linker.sh");
+        fs::write(
+            &wrapper,
+            cross_linker_wrapper_script(
+                &fake.display().to_string(),
+                "aarch64-linux-android",
+                "android",
+                std::slice::from_ref(&ndk_lib),
+            ),
+        )
+        .unwrap();
+        make_executable(&wrapper).unwrap();
+
+        let output = std::process::Command::new(&wrapper)
+            .args([
+                "-Wl,-Bdynamic",
+                "-ldl",
+                "-llog",
+                "-lm",
+                "-lc",
+                "-lunwind",
+                "-nodefaultlibs",
+                "-pie",
+            ])
+            .output()
+            .expect("run wrapper");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let got: Vec<&str> = stdout.lines().collect();
+        let expected: Vec<String> = vec![
+            "cc".into(),
+            "-target".into(),
+            "aarch64-linux-android".into(),
+            ndk_lib.join("libdl.so").display().to_string(),
+            ndk_lib.join("liblog.so").display().to_string(),
+            ndk_lib.join("libm.so").display().to_string(),
+            ndk_lib.join("libc.so").display().to_string(),
+            ndk_lib.join("libunwind.so").display().to_string(),
+            "-nodefaultlibs".into(),
+            "-pie".into(),
+        ];
+        assert_eq!(got, expected.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn android_ndk_clang_linker_wrapper_is_direct_driver() {
+        let script = cross_linker_wrapper_script(
+            "/ndk/bin/aarch64-linux-android24-clang",
+            "",
+            "android",
+            &[],
+        );
+        assert!(
+            script.contains("exec '/ndk/bin/aarch64-linux-android24-clang' \"$@\""),
+            "{script}"
+        );
+        assert!(!script.contains("'cc' '-target'"), "{script}");
     }
 }
