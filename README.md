@@ -7,17 +7,25 @@ inspects the result, runs it when possible, and writes manifests, hashes, cache 
 and release archives. It is built for the awkward space between Cargo, CMake, Zig, qemu
 and a machine that cannot natively run every target it builds for.
 
+[![Release](https://img.shields.io/github/v/release/mukesh-craft/omnibuild?label=release)](https://github.com/mukesh-craft/omnibuild/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/mukesh-craft/omnibuild/total)](https://github.com/mukesh-craft/omnibuild/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/mukesh-craft/omnibuild/ci.yml?label=CI)](https://github.com/mukesh-craft/omnibuild/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-OmniBuild%201.0%20%7C%20GPL--2.0--only-blue)](LICENSE)
+
 > **Status: experimental 0.1.2.** OmniBuild is a working proof of concept, not
 > production build infrastructure. The verified target matrix is deliberately small,
 > and the CLI may change. Prebuilt Linux, Windows, Android and macOS archives are
 > attached to the [v0.1.2 release](https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2).
-> The Windows and macOS archives have been executed on native CI runners. Package-manager
-> recipes for Termux, apt, Homebrew, winget, Scoop and Chocolatey are in the tree, but none
-> of those channels is published yet.
+> The Windows and macOS archives have been executed on native CI runners. An unsigned
+> APT repository for Debian/Ubuntu is live at
+> [mukesh-craft.github.io/omnibuild](https://mukesh-craft.github.io/omnibuild/);
+> Termux, Homebrew, winget, Scoop and Chocolatey recipes are in the tree and
+> install-tested in CI, but their public registries are not published yet.
 
 ## Contents
 
 - [At a glance](#at-a-glance)
+- [Highlights](#highlights)
 - [Why this project exists](#why-this-project-exists)
 - [Where OmniBuild is used](#where-omnibuild-is-used)
 - [What it can really do](#what-it-can-really-do)
@@ -46,11 +54,19 @@ and a machine that cannot natively run every target it builds for.
 | What problem does it solve? | It records whether a target was built, inspected, or actually executed, instead of treating "the compiler exited 0" as proof. |
 | Who is it for? | Developers working on Android/Termux, maintainers shipping native artifacts, release engineers, CI authors, and people learning how cross-compilation fits together. |
 | What does it build today? | Cargo, CMake and Flint projects, plus detection-only markers for several other ecosystems. |
-| Where does it run? | Linux x86-64/aarch64, Android aarch64, macOS ARM64 and Windows x86-64. The primary development and verification host is Termux on Android aarch64. No daemon, account, database, or hosted service is required. |
+| Where does it run? | Linux x86-64/aarch64, Android aarch64 (native or NDK cross), macOS ARM64/x86-64, Windows x86-64 and ARM64 (LLVM-MinGW). The primary development and verification host is Termux on Android aarch64. No daemon, account, database, or hosted service is required. |
 | What does it produce? | Verified artifacts, per-target logs and manifests, release manifests, content-addressed cache entries, and `.tar.gz`/`.zip` release archives with checksums. |
 | How does it verify? | Binary format, architecture and executable kind; optional smoke execution; SHA-256 hashes; command records and toolchain versions. |
 | What is the status? | Experimental 0.1.2 proof of concept. The verified matrix is intentionally narrow and the CLI may change. |
 | How is it licensed? | Source-available under the OmniBuild License 1.0, with a separate GPLv2 alternative. See [License](#license). |
+
+## Highlights
+
+- **Evidence, not exit codes.** Every target ends as `built`, `inspected` or `executed` — with JSON manifests recording the exact commands, toolchain versions, logs and SHA-256 hashes. A failed smoke-run still keeps the verified artifact in the manifest.
+- **Cross-compilation that handles the messy parts.** cc-rs `CC/CXX/AR` exports, Windows `.def` + versioned-library + windres translation, synthesized `libsynchronization.a`, Android NDK sysroots, and LLVM-MinGW for Windows ARM64 — the places cross-builds usually die are handled.
+- **Honest planning.** `plan` reports BLOCKED/EXPERIMENTAL with the actual remedy (missing sysroot, NDK, std, linker) instead of a false READY.
+- **Local-first, single binary.** No daemon, account or hosted service: detection, planning, building, verification, caching and packaging on your machine, with plain JSON manifests you can audit later.
+- **Release-ready output.** Verified artifacts plus flat `.tar.gz`/`.zip` archives with checksums, `.deb` packages, a Chocolatey package and a live APT repository.
 
 ## Why this project exists
 
@@ -89,9 +105,10 @@ successful compiler exit code is not enough evidence. Its current concrete uses 
   aarch64 phone or tablet. OmniBuild builds Android artifacts natively, cross-builds
   Linux and desktop artifacts, and uses qemu or wasmtime only where execution is
   trustworthy.
-- **Release gates for self-hosted binaries.** The project builds its own v0.1.2 archives
-  with `omnibuild release`, writes manifests and hashes, and executes the macOS and
-  Windows archives on native CI runners before publishing them.
+- **Release gates for self-hosted binaries.** The project self-hosts (`omnibuild package` on this repo, verified locally),
+  builds release archives from the tag with the `release-assets` workflow, and
+  executes the macOS and Windows archives on native CI runners before publishing
+  them.
 - **CI artifact audits.** On a normal CI runner, OmniBuild can produce a machine-readable
   record of the exact commands, toolchain versions, artifact hashes, cache key and
   verification level for every target.
@@ -149,8 +166,11 @@ is a promise about an untested platform.
 These results were produced on Termux aarch64 with CMake 4.4.5, Zig 0.17.0,
 qemu-x86_64 11.1.3, wasmtime 50.0.1, Rust 1.99.1 (including `rust-src` and the
 `wasm32-wasip1` std), Flint 0.0.23 and rcodesign 0.29.0. macOS and Windows archive
-execution was additionally checked on GitHub Actions. They are environment-specific, not
-universal support claims.
+execution was additionally checked on GitHub Actions. 0.1.2 additions verified on
+macOS ARM64 in Dec 2026 (Zig 0.17.1, Android NDK r27c, LLVM-MinGW 20261202):
+windows-arm64 and macOS x86_64 Cargo cross-builds, and Android cross-builds with
+an NDK — all inspected as PE/ELF with the correct architecture. They are
+environment-specific, not universal support claims.
 
 | Target | Tier | Builders verified | Best verified result |
 |---|---|---|---|
@@ -162,6 +182,9 @@ universal support claims.
 | `linux-riscv64` | 3 | Cargo, CMake, Flint | Inspected; Flint uses the `lp64d` ABI; experimental target |
 | `wasm32-wasi` | 3 | Cargo, CMake, Flint | Executed with wasmtime |
 | `macos-arm64` | 2 | Cargo, Flint | Cargo cross-built, ad-hoc signed and executed on GitHub Actions macOS arm64; Flint cross-built and signed, execution pending |
+| `macos-x86_64` | 3 | Cargo | Cross-built and inspected (Mach-O x86_64) |
+| `windows-arm64` | 3 | Cargo (LLVM-MinGW) | Cross-built and inspected (PE/aarch64); Experimental without LLVM-MinGW |
+| `android-arm64` (cross) | 1 | Cargo (NDK) | Cross-built with an NDK sysroot and inspected (ELF/aarch64) |
 
 Flint cross-builds use `flintc` for the target object/IR and Zig for the C runtime and link.
 Windows emits LLVM IR and links a MinGW PE; macOS emits LLVM IR, links a Mach-O and
@@ -225,12 +248,22 @@ Optional:
 cargo install --path .
 ```
 
+**Debian/Ubuntu (live APT repository, unsigned for now):**
+
+```bash
+echo "deb [trusted=yes] https://mukesh-craft.github.io/omnibuild/ stable main" \
+  | sudo tee /etc/apt/sources.list.d/omnibuild.list
+sudo apt update && sudo apt install omnibuild
+```
+
 Prebuilt **v0.1.2** archives:
 
-- `omnibuild-0.1.2-linux-x86_64-musl.tar.gz`
+- `omnibuild-0.1.2-linux-x86_64.tar.gz`
+- `omnibuild-0.1.2-linux-aarch64.tar.gz`
 - `omnibuild-0.1.2-windows-x86_64.zip`
-- `omnibuild-0.1.2-aarch64-linux-android.tar.gz`
+- `omnibuild-0.1.2-windows-arm64.zip`
 - `omnibuild-0.1.2-aarch64-apple-darwin.tar.gz`
+- `omnibuild-0.1.2-x86_64-apple-darwin.tar.gz`
 
 Download them from the
 [v0.1.2 release](https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2)
@@ -256,30 +289,35 @@ The release binary is ad-hoc signed; verify its signature with `codesign --verif
 
 ### Package-manager packaging
 
-No package manager has a published OmniBuild package yet. The repository now contains
-validated recipes and manifests for the planned channels. They are intentionally not
-documented as installable until each external registry or repository is published and
-passes an install-and-run check.
+The APT repository is published (unsigned) on GitHub Pages — see above. The other
+recipes are validated and install-tested in CI on native runners, but their public
+registries (a Homebrew tap, winget-pkgs, a Scoop bucket, Chocolatey, Termux) are not
+published yet, so do not describe those channels as installable until they are.
 
 | Channel | In-tree package source | `v0.1.2` coverage | External step |
 |---|---|---|---|
 | Termux `pkg` | `packaging/termux/omnibuild/build.sh` | Android ARM64 | `termux-packages` PR or self-hosted repo |
-| Debian/Ubuntu `apt` | `packaging/debian/`, `packaging/apt/` | `amd64` from the static musl archive | Host and sign the apt repository |
-| macOS Homebrew | `packaging/homebrew/omnibuild.rb` | macOS ARM64 | Publish a tap |
-| Windows `winget` | `packaging/winget/manifests/` | Windows x64 | Submit to `microsoft/winget-pkgs` |
-| Windows `scoop` | `packaging/scoop/omnibuild.json` | Windows x64 | Publish a bucket |
-| Windows Chocolatey | `packaging/chocolatey/` | Windows x64 | `choco push` with an API key |
+| Debian/Ubuntu `apt` | `packaging/debian/`, `packaging/apt/` | `amd64` + `arm64`, live on GitHub Pages (unsigned) | Sign the repository (GPG secrets) |
+| macOS Homebrew | `packaging/homebrew/omnibuild.rb` | macOS ARM64 and Intel | Publish a tap |
+| Windows `winget` | `packaging/winget/manifests/` | Windows x64 and ARM64 | Submit to `microsoft/winget-pkgs` |
+| Windows `scoop` | `packaging/scoop/omnibuild.json` | Windows x64 and ARM64 | Publish a bucket |
+| Windows Chocolatey | `packaging/chocolatey/` | Windows x64 and ARM64 | `choco push` with an API key |
 
 The in-tree files can be tested locally:
 
 ```bash
-# Build and install a Debian package from the static Linux archive.
-packaging/debian/build-deb.sh dist/release/omnibuild-0.1.2-linux-x86_64-musl.tar.gz \
+# Build and install a Debian package from the Linux archive.
+packaging/debian/build-deb.sh dist/release/omnibuild-0.1.2-linux-x86_64.tar.gz \
   0.1.2 amd64 dist/packages
 sudo apt install ./dist/packages/omnibuild_0.1.2_amd64.deb
 
-# Install the ARM64 Homebrew formula without a tap.
-brew install --formula ./packaging/homebrew/omnibuild.rb
+# Install the Homebrew formula via a temporary local tap
+# (current Homebrew no longer installs formulae by file path).
+mkdir -p /tmp/homebrew-omnibuild/Formula
+cp packaging/homebrew/omnibuild.rb /tmp/homebrew-omnibuild/Formula/
+mkdir -p "$(brew --repository)/Library/Taps/mukesh-craft"
+ln -sfn /tmp/homebrew-omnibuild "$(brew --repository)/Library/Taps/mukesh-craft/homebrew-omnibuild"
+brew install mukesh-craft/omnibuild/omnibuild
 ```
 
 The packaging CI job installs the synthetic `.deb` from a trusted local apt repository and
@@ -288,9 +326,10 @@ the same install-and-run check for the generated `.deb`, the local Homebrew form
 Chocolatey package on native runners.
 
 See [`packaging/README.md`](packaging/README.md) for the exact `.deb`, apt repository,
-Termux, winget, Scoop and Chocolatey publication steps. The current gaps are real: there is
-no glibc Linux archive, no Linux ARM64 archive, no Intel macOS archive and no Windows ARM64
-archive, so those variants are not claimed.
+Termux, winget, Scoop and Chocolatey publication steps. Current gaps: there is no static-musl Linux archive (the `.deb` uses the glibc
+archive, matching Debian/Ubuntu) and no prebuilt Android binary archive
+(the Termux recipe builds from the source tarball). The APT repository is
+unsigned until GPG signing secrets are configured.
 
 ### Self-hosting
 
@@ -374,6 +413,24 @@ omnibuild release --path . --target wasm32-wasi
 
 # Add release archives.
 omnibuild package --path . --target android-arm64
+```
+
+More recipes:
+
+```bash
+# Cross-build a Rust crate with C dependencies (cc-rs) for Windows:
+omnibuild release --path . --target windows-x86_64
+
+# GUI app in headless CI: inspect without smoke-running:
+omnibuild release --path . --no-run
+
+# Android with an NDK installed (plan verifies the sysroot first):
+export ANDROID_NDK_HOME=/path/to/android-ndk
+omnibuild release --path . --target android-arm64
+
+# Windows ARM64 with LLVM-MinGW installed:
+export LLVM_MINGW_DIR=/path/to/llvm-mingw
+omnibuild release --path . --target windows-arm64
 ```
 
 Use a target that `plan` reports as `READY`. If no target is passed, OmniBuild uses the
@@ -607,6 +664,9 @@ projects and targets you want to build.
 | LLVM binutils | Windows build-std (`llvm-dlltool`, `llvm-ar`) | `pkg install llvm` |
 | CMake + Ninja | CMake projects | `pkg install cmake ninja` |
 | Zig | C/C++ cross-compilation and all cross-linking | `pkg install zig` |
+| Android NDK | Android cross-builds (sysroot stubs + clang drivers) | `pkg install android-ndk` (or SDK `ndk/<version>`) |
+| LLVM-MinGW | Windows ARM64 (gnullvm) linking | `LLVM_MINGW_DIR` pointing at an llvm-mingw install |
+| rcodesign | Ad-hoc signing macOS artifacts off-Mac | `cargo install apple-codesign --locked` |
 | qemu-x86_64 | Executing `linux-x86_64-musl` artifacts | `pkg install qemu-user-x86-64` |
 | wasmtime | Executing WASI artifacts | `pkg install wasmtime` |
 | Flint | Flint projects | Build Flint and set `FLINTC=/path/to/flintc` |
@@ -650,12 +710,15 @@ the generated apt repository remains a workflow artifact for hosting.
 | Flint WASI | `src/adapter.rs` | `release_builds_and_executes_flint_wasi_target_when_tools_are_available`; also verified manually on Termux. |
 | Rust cross-builds | `src/adapter.rs`, `src/plan.rs` | `release_builds_and_executes_rust_cross_target_when_tools_are_available`; manual Termux runs for gnu/aarch64/riscv64 (inspected) and Windows (PE inspected). |
 | WASI execution | `src/build.rs` (`wasmtime`) | Wasm tests assert level `executed`. |
+| Windows linker wrapper (.def, versioned `-l`, windres) | `src/adapter.rs` | `windows_linker_wrapper_translates_def_and_versioned_libs`, `windres_wrapper_translates_gnu_args_to_zig_rc`, Windows hello/cdylib/verbatim-lib integration tests. |
+| Android NDK cross | `src/toolchain.rs`, `src/adapter.rs`, `src/plan.rs` | `android_ndk_lib_dir` unit tests, `android_zig_linker_wrapper_resolves_ndk_stubs`, `release_inspects_android_with_ndk_when_available` (gated on a real NDK). |
+| Windows ARM64 (gnullvm) | `src/toolchain.rs`, `src/adapter.rs` | `finds_llvm_mingw_from_env_dir`, `release_inspects_windows_arm64_with_llvm_mingw_when_available` (gated on LLVM-MinGW). |
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `src/` | The Rust implementation (about 5,200 lines): CLI, detection, planning, adapters, execution, verification, cache, manifests, packaging and toolchain checks. |
+| `src/` | The Rust implementation (about 7,700 lines): CLI, detection, planning, adapters, execution, verification, cache, manifests, packaging and toolchain checks. |
 | `tests/cli.rs` | End-to-end CLI tests, including native builds, cross-builds, WASI, caching, packaging and Flint adapters. |
 | `tests/fixtures/` | Minimal Cargo, CMake and Flint projects used by the test suite. |
 | `scripts/run-macos.sh` | Removes quarantine, applies an ad-hoc signature if needed, and executes a macOS artifact. |
@@ -693,8 +756,8 @@ Zig for cross-linking, qemu for musl execution, wasmtime for WASI, CMake/Ninja f
 projects and `rcodesign` or `codesign` for macOS signing. A skipped test is not evidence
 that the target works; it means the environment could not test it.
 
-The project is self-hosting: `omnibuild release` builds OmniBuild itself, and the v0.1.1
-archives were produced that way. A release should include a clean source checkout, the
+The project is self-hosting: `omnibuild release` builds OmniBuild itself, and the v0.1.2 release archives were built from the tag by
+`.github/workflows/release-assets.yml` (self-host `omnibuild package` verified locally). A release should include a clean source checkout, the
 target matrix used, archive and artifact hashes, and native execution evidence for the
 platforms that can run outside the build host.
 
@@ -759,7 +822,7 @@ These are current, intentional limits, not a wish list:
 | Testing | `verification.run_tests` is an artifact smoke test, not the project's test suite. |
 | Cache | Local final-artifact cache plus reusable Flint runtime objects; no shared or remote cache. |
 | Isolation | No sandbox. Flint cross-builds use per-target scratch dirs and isolated temp/Zig cache paths; build scripts still run with the invoking user's permissions and network access. |
-| Distribution | Package recipes and manifests for Termux, apt, Homebrew, winget, Scoop and Chocolatey are in the tree, but none is published in an external registry yet. No crates.io release. |
+| Distribution | The APT repository is live on GitHub Pages but unsigned; Termux/Homebrew/winget/Scoop/Chocolatey recipes are in-tree and CI-tested but not yet published to their registries. No crates.io release. |
 | Stability | 0.1.2 is experimental; the CLI and manifest schema may change. |
 
 ## Roadmap
@@ -774,9 +837,8 @@ Deferred, not implemented:
 - A native Android Flint cross-build path with an NDK and a RISC-V execution runner.
 - A current Flint compiler build suitable for CI, so native Windows/macOS Flint execution can run automatically.
 - Broader Flint WASI runtime coverage (commands, signals, threads).
-- Publishing the in-tree Termux, apt, Homebrew, winget, Scoop and Chocolatey packages,
-  including registry review, external repository hosting, signing keys and install-and-run
-  verification on each platform.
+- Signing the live APT repository (GPG) and publishing the remaining Termux,
+  Homebrew, winget, Scoop and Chocolatey packages to their registries.
 
 ## Contributing
 
