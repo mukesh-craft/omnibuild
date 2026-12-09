@@ -2409,6 +2409,12 @@ fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
         // Prefer the NDK clang driver (it knows its sysroot); fall back
         // to zig cc with the NDK stub dir as the -l search directory.
         if let Some(clang) = toolchain::android_ndk_clang(context.target, false) {
+            if cfg!(windows) {
+                // rustc cannot spawn .sh wrappers on Windows hosts (os
+                // error 193); the NDK clang driver accepts rustc's
+                // GNU-style linker args directly.
+                return Ok(clang.display().to_string());
+            }
             let script =
                 cross_linker_wrapper_script(&clang.display().to_string(), "", "android", &[]);
             return write_linker_script(context, &script);
@@ -2432,6 +2438,9 @@ fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
                 "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; install LLVM-MinGW or set LLVM_MINGW_DIR"
             );
         };
+        if cfg!(windows) {
+            return Ok(mingw.clang.display().to_string());
+        }
         let prefix =
             toolchain::windows_triple_prefix(context.target.arch).unwrap_or("aarch64-w64-mingw32");
         let script =
@@ -2507,6 +2516,27 @@ fn write_cargo_cross_tools(
         && context.target.arch == "aarch64"
         && let Some(mingw) = toolchain::find_llvm_mingw(context.target.arch)
     {
+        if cfg!(windows) {
+            let llvm_ar = ["llvm-ar", "llvm-ar.exe"]
+                .into_iter()
+                .map(|name| mingw.root.join("bin").join(name))
+                .find(|p| p.is_file());
+            let ar = match llvm_ar {
+                Some(path) => path.display().to_string(),
+                None => match toolchain::check_tool("zig", None, None).path {
+                    Some(zig_path) => zig_path,
+                    None if require_zig => {
+                        return Err(anyhow!("zig not found; install zig for Rust cross-linking"));
+                    }
+                    None => return Ok(None),
+                },
+            };
+            return Ok(Some(CrossTools {
+                cc: mingw.clang.display().to_string(),
+                cxx: mingw.clang_cxx.display().to_string(),
+                ar,
+            }));
+        }
         let mut wrappers = Vec::new();
         for (file, compiler) in [
             ("cargo-cc.sh", &mingw.clang),
@@ -2550,6 +2580,29 @@ fn write_cargo_cross_tools(
     {
         let cxx_clang =
             toolchain::android_ndk_clang(context.target, true).unwrap_or_else(|| clang.clone());
+        if cfg!(windows) {
+            let llvm_ar = clang.parent().and_then(|dir| {
+                ["llvm-ar", "llvm-ar.exe"]
+                    .into_iter()
+                    .map(|name| dir.join(name))
+                    .find(|p| p.is_file())
+            });
+            let ar = match llvm_ar {
+                Some(path) => path.display().to_string(),
+                None => match toolchain::check_tool("zig", None, None).path {
+                    Some(zig_path) => zig_path,
+                    None if require_zig => {
+                        return Err(anyhow!("zig not found; install zig for Rust cross-linking"));
+                    }
+                    None => return Ok(None),
+                },
+            };
+            return Ok(Some(CrossTools {
+                cc: clang.display().to_string(),
+                cxx: cxx_clang.display().to_string(),
+                ar,
+            }));
+        }
         let mut wrappers = Vec::new();
         for (file, compiler) in [("cargo-cc.sh", &clang), ("cargo-c++.sh", &cxx_clang)] {
             let path = context.work_dir.join(file);
