@@ -582,7 +582,11 @@ fn release_inspects_windows_cmake_target_when_zig_is_available() {
     // cross hosts stop at inspected.
     assert_eq!(
         result["level"],
-        if cfg!(windows) { "executed" } else { "inspected" }
+        if cfg!(windows) {
+            "executed"
+        } else {
+            "inspected"
+        }
     );
     assert_eq!(result["artifact"]["format"], "PE");
     assert_eq!(result["artifact"]["architecture"], "x86_64");
