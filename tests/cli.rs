@@ -1995,7 +1995,15 @@ fn dump_build_log(dir: &Path) -> String {
             && let Ok(text) = fs::read_to_string(&log)
         {
             out.push_str(&format!("--- {log} ---\n"));
-            let tail: String = text.chars().rev().take(3000).collect();
+            // Linker invocation lines can be enormous; surface the error
+            // lines themselves plus a bounded tail for context.
+            for line in text.lines().filter(|line| {
+                let lower = line.to_ascii_lowercase();
+                lower.contains("error") && !line.contains("error: could not compile")
+            }) {
+                out.push_str(&format!("{}\n", &line[..line.len().min(300)]));
+            }
+            let tail: String = text.chars().rev().take(1500).collect();
             out.push_str(&tail.chars().rev().collect::<String>());
             out.push('\n');
         }
