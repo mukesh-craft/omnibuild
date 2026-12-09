@@ -158,7 +158,8 @@ h3{font-family:var(--font-display);letter-spacing:-.01em}
 .panel{background:var(--panel);border:1px solid var(--hair);border-radius:20px;padding:28px}
 .lab-panel{padding:28px}
 .steps4{list-style:none;margin:0;padding:0 0 26px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--hair)}
-.steps4 li{padding:2px 22px 2px 0;color:var(--tertiary);font-size:.88rem;line-height:1.55;min-width:0}
+.steps4 li{padding:2px 22px 2px 0;color:var(--tertiary);font-size:.88rem;line-height:1.55;min-width:0;overflow-wrap:anywhere}
+.steps4 code{font-family:var(--mono);font-size:.82em;overflow-wrap:anywhere}
 .steps4 li+li{border-left:1px solid var(--hair);padding-left:22px}
 .steps4 .n{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;border:1px solid var(--hair2);
   font-family:var(--mono);font-size:.82rem;font-weight:700;margin-bottom:12px;color:var(--secondary);transition:all .25s ease}
@@ -207,6 +208,8 @@ input[type="range"]{width:100%;accent-color:var(--accent);height:28px;margin:0}
 .wasm-out .v{color:var(--green-soft)}
 .wasm-out .t{color:var(--sky)}
 .hexview{padding:14px 16px;font-family:var(--mono);font-size:.83rem}
+@keyframes hexFlash{from{background:rgba(52,199,89,.16)}to{background:transparent}}
+.hexview.flash{animation:hexFlash .55s ease-out}
 .hexrow{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:3px 0}
 .hexrow .addr{color:var(--tertiary);flex:none}
 .hexrow .bytes{display:flex;gap:5px;flex-wrap:wrap}
@@ -300,6 +303,7 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
 }
 @media(prefers-reduced-motion:reduce){
   .cursor{animation:none} html{scroll-behavior:auto}
+  .hexview.flash{animation:none}
   .marquee-track{animation:none}
   .rise,.app-window{animation:none}
   .reveal{opacity:1;transform:none;transition:none}
@@ -478,7 +482,7 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
         <ol class="steps4" id="wasmSteps">
           <li data-step="compile" class="done"><span class="n">1</span><b>Compile</b>C source → <code>wasm32-freestanding</code>. 502 bytes exporting <code>fib</code>, <code>mix32</code>, <code>reverse_bytes</code>, <code>memory</code>.</li>
           <li data-step="embed" class="done"><span class="n">2</span><b>Embed</b>Base64-encoded into this page. No server, no download — the artifact travels with the document.</li>
-          <li data-step="instantiate"><span class="n">3</span><b>Instantiate</b><code>WebAssembly.instantiate</code> validates and compiles it in this tab, right now.</li>
+          <li data-step="instantiate"><span class="n">3</span><b>Instantiate</b><code>instantiate()</code> validates and compiles it in this tab, right now.</li>
           <li data-step="call"><span class="n">4</span><b>Call + inspect</b>JS writes your bytes at offset 1024, calls <code>reverse_bytes</code>, then reads memory back.</li>
         </ol>
         <div class="lab-grid">
@@ -508,7 +512,7 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
               <div class="wasm-out" id="wasmOut" aria-live="polite">$ waiting to run…</div>
             </div>
             <div class="well">
-              <div class="well-head"><span>Memory @1024 — after reverse_bytes</span><span class="legend"><i aria-hidden="true"></i>changed bytes</span></div>
+              <div class="well-head"><span>Memory @1024 — after reverse_bytes</span><span class="legend"><i aria-hidden="true"></i><span id="hexChanged">changed bytes</span></span></div>
               <div class="hexview" id="hexView" aria-label="Module memory hex dump around offset 1024"><span class="addr">— run to inspect</span></div>
             </div>
           </div>
@@ -874,6 +878,9 @@ omnibuild plan --target windows-x86_64</pre></div>
     for (var i = 0; i < bytes.length; i++) if (afterWrite[i] !== after[i]) changed.push(i);
     var reversed = new TextDecoder().decode(after);
     hexView.innerHTML = hexDump(mem, 1024, bytes.length, changed);
+    var hexChanged = document.getElementById("hexChanged");
+    if (hexChanged) hexChanged.textContent = changed.length + " changed byte" + (changed.length === 1 ? "" : "s");
+    hexView.classList.remove("flash"); void hexView.offsetWidth; hexView.classList.add("flash");
     wasmOut.innerHTML =
       '<span class="k">$</span> fib(' + n + ') <span class="k">=</span> <span class="v">' + fib + '</span>\n' +
       '<span class="k">$</span> mix32(' + n + ') <span class="k">=</span> <span class="v">0x' + mix + '</span>\n' +
