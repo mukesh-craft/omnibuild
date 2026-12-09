@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub version: u32,
     pub project: ProjectConfig,
@@ -18,14 +18,14 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
     pub name: String,
     pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct BuildConfig {
     pub system: String,
     pub mode: String,
@@ -33,21 +33,21 @@ pub struct BuildConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ToolchainConfig {
     pub strategy: String,
     pub pin_versions: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorkerConfig {
     pub strategy: String,
     pub allow_remote: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct VerificationConfig {
     pub inspect_binary: bool,
     pub check_dependencies: bool,
@@ -68,14 +68,14 @@ impl VerificationConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CacheConfig {
     pub enabled: bool,
     pub directory: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ArtifactConfig {
     pub directory: String,
     pub generate_manifest: bool,
@@ -247,6 +247,20 @@ mod tests {
         let sample: Config =
             serde_yaml_ng::from_str(&Config::sample("demo")).expect("sample parses");
         assert!(sample.verification.run_artifact);
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        // Battle-test finding: a typo like `run_artefact:` used to be
+        // silently ignored, so the opt-out never applied.
+        let typo = "version: 1\nverification:\n  run_artefact: false\n";
+        assert!(serde_yaml_ng::from_str::<Config>(typo).is_err());
+        let bogus = "version: 1\nbogus_key: hello\n";
+        assert!(serde_yaml_ng::from_str::<Config>(bogus).is_err());
+        // The generated sample must still parse under the strict schema.
+        let sample: Config =
+            serde_yaml_ng::from_str(&Config::sample("demo")).expect("sample parses");
+        sample.validate().expect("sample validates");
     }
 
     #[test]

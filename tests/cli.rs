@@ -1158,6 +1158,270 @@ fn walk_files(dir: &Path) -> Vec<String> {
     out
 }
 
+fn windows_cross_available() -> bool {
+    // The zig linker wrapper only applies to cross builds; on a Windows
+    // host the native MSVC/MinGW toolchain handles these cases itself.
+    std::env::consts::OS != "windows"
+        && which::which("zig").is_ok()
+        && rust_std_available("x86_64-pc-windows-gnu")
+}
+
+fn rust_project_files(dir: &Path, main_rs: &str) {
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.rs"), main_rs).unwrap();
+}
+
+#[test]
+fn release_inspects_windows_hello_when_tools_are_available() {
+    if !windows_cross_available() {
+        return;
+    }
+    let dir = temp_project("release-windows-hello");
+    rust_project_files(&dir, "fn main() { println!(\"hello\"); }\n");
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "windows-x86_64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["level"], "inspected");
+    assert_eq!(result["artifact"]["format"], "PE");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn release_inspects_windows_cdylib_with_def_when_tools_are_available() {
+    // Issue #2.1: rustc passes `-Wl,<path>.def`; the wrapper must turn it
+    // into a bare `.def` positional for zig.
+    if !windows_cross_available() {
+        return;
+    }
+    let dir = temp_project("release-windows-cdylib");
+    rust_project_files(&dir, "fn main() {}\n");
+    fs::remove_file(dir.join("src/main.rs")).unwrap();
+    fs::write(
+        dir.join("src/lib.rs"),
+        "#[no_mangle]\npub extern \"C\" fn answer() -> i32 { 42 }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"cdy\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n",
+    )
+    .unwrap();
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "windows-x86_64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["artifact"]["format"], "PE");
+    assert_eq!(result["artifact"]["kind"], "dynamic");
+    let artifact = result["artifact"]["path"].as_str().expect("artifact path");
+    assert!(
+        artifact.ends_with(".dll"),
+        "unexpected artifact: {artifact}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn release_inspects_windows_versioned_and_dll_verbatim_libs() {
+    // Issue #2.2: `-lwindows.0.53.0` (import lib from windows-targets)
+    // and `-lWebView2Loader.dll` must resolve via the -L dirs even
+    // though rustc emits the -L arguments after the -l arguments.
+    if !windows_cross_available() {
+        return;
+    }
+    let zig = which::which("zig").expect("zig");
+    let dir = temp_project("release-windows-winlib");
+    rust_project_files(
+        &dir,
+        "extern \"C\" {\n    fn WakeByAddressSingle(addr: *const u8) -> u32;\n    fn CreateCoreWebView2Environment(a: *const u8) -> u32;\n}\nfn main() { unsafe { let x = 0u8; WakeByAddressSingle(&x); CreateCoreWebView2Environment(&x); } }\n",
+    );
+    let libs = dir.join("native-libs");
+    fs::create_dir_all(&libs).unwrap();
+    fs::write(
+        dir.join("sync.def"),
+        "LIBRARY Synchronization.dll\nEXPORTS\nWakeByAddressSingle\n",
+    )
+    .unwrap();
+    let dlltool = Command::new(&zig)
+        .args([
+            "dlltool",
+            "-d",
+            dir.join("sync.def").to_str().unwrap(),
+            "-l",
+            libs.join("libwindows.0.53.0.a").to_str().unwrap(),
+            "-m",
+            "i386:x86-64",
+        ])
+        .output()
+        .expect("run zig dlltool");
+    assert!(dlltool.status.success(), "zig dlltool failed");
+    fs::write(
+        dir.join("wv.c"),
+        "unsigned CreateCoreWebView2Environment(const void* a) { (void)a; return 0; }\n",
+    )
+    .unwrap();
+    let shared = Command::new(&zig)
+        .args([
+            "cc",
+            "-target",
+            "x86_64-windows-gnu",
+            "-shared",
+            dir.join("wv.c").to_str().unwrap(),
+            "-o",
+            libs.join("WebView2Loader.dll").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run zig cc -shared");
+    assert!(
+        shared.status.success(),
+        "zig cc -shared failed: {}",
+        String::from_utf8_lossy(&shared.stderr)
+    );
+    fs::write(
+        dir.join("build.rs"),
+        "fn main() {\n    println!(\"cargo:rustc-link-search=native=native-libs\");\n    println!(\"cargo:rustc-link-lib=dylib=windows.0.53.0\");\n    println!(\"cargo:rustc-link-lib=dylib=WebView2Loader.dll\");\n}\n",
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "windows-x86_64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["artifact"]["format"], "PE");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn release_windows_build_uses_windres_shim_without_mingw() {
+    // Issue #2.3: with only zig on PATH (no MinGW windres), omnibuild
+    // must provide `<prefix>-windres` (zig rc translation) so crates
+    // like tauri-winres/embed-resource can compile resources.
+    if !windows_cross_available() {
+        return;
+    }
+    let zig = which::which("zig").expect("zig");
+    let cargo = which::which("cargo").expect("cargo");
+    let dir = temp_project("release-windows-windres");
+    rust_project_files(&dir, "fn main() { println!(\"hello\"); }\n");
+    fs::write(
+        dir.join("app.rc"),
+        "1 VERSIONINFO\nFILEVERSION 1,0,0,0\nPRODUCTVERSION 1,0,0,0\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904b0\"\n    BEGIN\n      VALUE \"FileDescription\", \"hello\"\n    END\n  END\nEND\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        concat!(
+            "use std::{env, path::PathBuf, process::Command};\n",
+            "fn main() {\n",
+            "    println!(\"cargo:rerun-if-changed=app.rc\");\n",
+            "    let out = PathBuf::from(env::var(\"OUT_DIR\").unwrap()).join(\"app.res.o\");\n",
+            "    let st = Command::new(\"x86_64-w64-mingw32-windres\")\n",
+            "        .args([\"-i\", \"app.rc\", \"-O\", \"coff\", \"-o\"]).arg(&out)\n",
+            "        .status().expect(\"run windres shim\");\n",
+            "    assert!(st.success(), \"windres shim failed\");\n",
+            "    println!(\"cargo:rustc-link-arg={}\", out.display());\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+
+    // PATH with zig (symlinked) + cargo/rustc, but no MinGW tools.
+    let shim_bin = dir.join("shim-bin");
+    fs::create_dir_all(&shim_bin).unwrap();
+    std::os::unix::fs::symlink(&zig, shim_bin.join("zig")).unwrap();
+    let cargo_bin = cargo.parent().expect("cargo parent").to_path_buf();
+    let path_env = format!(
+        "{}:/usr/bin:/bin:{}",
+        shim_bin.display(),
+        cargo_bin.display()
+    );
+    let output = Command::new(binary())
+        .env("PATH", &path_env)
+        .args([
+            "release",
+            "--path",
+            dir.to_str().unwrap(),
+            "--target",
+            "windows-x86_64",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run omnibuild");
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert_eq!(result["artifact"]["format"], "PE");
+    let _ = fs::remove_dir_all(&dir);
+}
+#[test]
+fn bare_invocation_prints_help_and_exits_zero() {
+    // The smoke-run executes artifacts with no arguments; omnibuild must
+    // exit 0 bare or `omnibuild release` cannot build OmniBuild itself.
+    let output = run(&[]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Usage:"), "help missing: {stdout}");
+}
+
 fn flintc_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FLINTC").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));

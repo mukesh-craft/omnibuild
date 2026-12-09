@@ -347,15 +347,24 @@ pub fn target_readiness_for_project(
                         tools.push(linker.clone());
                     }
                     let windows_binutils_ready = if spec.os == "windows" && !std_installed {
+                        let prefix = match spec.arch {
+                            "aarch64" => "aarch64-w64-mingw32",
+                            _ => "x86_64-w64-mingw32",
+                        };
                         let dlltool = check_any_tool(
-                            &["llvm-dlltool", "dlltool"],
+                            &[&format!("{prefix}-dlltool"), "llvm-dlltool", "dlltool"],
                             "install llvm-dlltool or mingw-w64 dlltool",
                         );
                         let ar = check_any_tool(
-                            &["llvm-ar", "ar"],
+                            &[&format!("{prefix}-ar"), "llvm-ar"],
                             "install llvm-ar or a target archiver",
                         );
-                        let ready = dlltool.available && ar.available;
+                        // The adapter also shims dlltool/ar via zig
+                        // (`zig dlltool`/`zig ar`), so zig satisfies this
+                        // requirement on hosts without MinGW binutils.
+                        let zig_available =
+                            linker.as_ref().map(|tool| tool.available).unwrap_or(false);
+                        let ready = (dlltool.available && ar.available) || zig_available;
                         tools.push(dlltool);
                         tools.push(ar);
                         ready
@@ -438,6 +447,30 @@ pub fn target_readiness_for_project(
                                 target_env_suffix(spec.rust_triple)
                             )),
                         )
+                    } else if spec.os == "android" {
+                        // Battle-test finding: android cross links always
+                        // fail without an NDK sysroot (zig cannot provide
+                        // Android libc; rustc's raw-dylibs stubs are empty
+                        // without the NDK), yet plan said READY.
+                        (
+                            ReadinessStatus::Blocked,
+                            Some(
+                                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs), which zig cannot provide; run OmniBuild on Android (Termux) instead"
+                                    .to_string(),
+                            ),
+                        )
+                    } else if spec.os == "windows" && spec.arch == "aarch64" {
+                        // Battle-test finding: rustc's gnullvm target expects
+                        // an LLVM-MinGW lld-link/ucrt flavor, while zig cc
+                        // provides a MinGW-gnu (msvcrt) link; the result is
+                        // undefined CRT/unwind symbols. Tier3 experimental.
+                        (
+                            ReadinessStatus::Experimental,
+                            Some(
+                                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; zig cc provides a MinGW-gnu link, which leaves CRT/unwind symbols undefined"
+                                    .to_string(),
+                            ),
+                        )
                     } else if spec.os == "macos" {
                         (
                             ReadinessStatus::Ready,
@@ -451,14 +484,27 @@ pub fn target_readiness_for_project(
                         );
                         let available = wasmtime.available;
                         tools.push(wasmtime);
-                        (
-                            ReadinessStatus::Ready,
-                            Some(if available {
-                                "builds WASI; executes with wasmtime".to_string()
-                            } else {
-                                "builds WASI; install wasmtime to execute".to_string()
-                            }),
-                        )
+                        if !std_installed {
+                            // A `-Z build-std` sysroot has no WASI libc
+                            // (crt1-command.o/libc.a), so the final link
+                            // can never succeed; say so instead of READY.
+                            (
+                                ReadinessStatus::Blocked,
+                                Some(format!(
+                                    "Rust std for `{}` is not installed and build-std cannot link WASI binaries (no crt1/libc.a in a build-std sysroot); install it with `rustup target add {}`",
+                                    spec.rust_triple, spec.rust_triple
+                                )),
+                            )
+                        } else {
+                            (
+                                ReadinessStatus::Ready,
+                                Some(if available {
+                                    "builds WASI; executes with wasmtime".to_string()
+                                } else {
+                                    "builds WASI; install wasmtime to execute".to_string()
+                                }),
+                            )
+                        }
                     } else if std_installed {
                         (ReadinessStatus::Ready, None)
                     } else {
@@ -943,5 +989,61 @@ mod tests {
             }
             ref other => panic!("unexpected linux readiness: {other:?}"),
         }
+    }
+
+    #[test]
+    fn wasi_without_installed_std_is_blocked_not_ready() {
+        // Battle-test finding: plan said READY via build-std, but a
+        // build-std sysroot has no crt1-command.o/libc.a so the link
+        // always failed in rust-lld.
+        if crate::toolchain::rust_std_installed("wasm32-wasip1") {
+            return;
+        }
+        if !crate::toolchain::check_tool("cargo", None, None).available {
+            return;
+        }
+        let wasi = target::by_id("wasm32-wasi").unwrap();
+        if target::host().map(|host| host.id) == Some("wasm32-wasi") {
+            return;
+        }
+        let readiness = target_readiness_for_project(wasi, "Cargo", false);
+        assert_eq!(readiness.status, ReadinessStatus::Blocked);
+        let reason = readiness.reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("rustup target add"), "reason: {reason}");
+    }
+
+    #[test]
+    fn android_cross_is_blocked_without_ndk() {
+        let Some(host) = target::host() else { return };
+        if host.os == "android" {
+            return;
+        }
+        let android = target::by_id("android-arm64").unwrap();
+        let readiness = target_readiness_for_project(android, "Cargo", false);
+        if !crate::toolchain::check_tool("cargo", None, None).available
+            || !crate::toolchain::check_tool("zig", None, None).available
+        {
+            return;
+        }
+        assert_eq!(readiness.status, ReadinessStatus::Blocked);
+        let reason = readiness.reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("NDK"), "reason: {reason}");
+    }
+
+    #[test]
+    fn windows_binutils_requirement_accepts_zig_dlltool() {
+        if crate::toolchain::rust_std_installed("aarch64-pc-windows-gnullvm") {
+            return;
+        }
+        if !crate::toolchain::check_tool("zig", None, None).available
+            || !crate::toolchain::check_tool("cargo", None, None).available
+        {
+            return;
+        }
+        let windows = target::by_id("windows-arm64").unwrap();
+        let readiness = target_readiness_for_project(windows, "Cargo", false);
+        let reason = readiness.reason.as_deref().unwrap_or_default();
+        assert!(!reason.contains("llvm-dlltool"), "reason: {reason}");
+        assert_eq!(readiness.status, ReadinessStatus::Experimental);
     }
 }

@@ -466,7 +466,13 @@ the tree.
 
 Native targets use the host toolchain directly. Cross targets use the registry's recorded
 triples. Cargo and CMake use Zig as the cross-linker; Windows build-std also needs
-`llvm-dlltool` and `llvm-ar`. Flint uses `flintc` for target objects or LLVM IR, Zig for
+`llvm-dlltool` and `llvm-ar` (or the zig `dlltool`/`ar` shims OmniBuild generates).
+The generated Windows linker wrapper rewrites `-Wl,<path>.def` to a bare `.def`,
+resolves `-l<name>` to explicit import-library paths found via the `-L` dirs (for
+versioned names like `windows.0.53.0` and verbatim `.dll` names), synthesizes the
+`libsynchronization.a` zig lacks via `zig dlltool`, and provides a target-prefixed
+`windres` shim (real windres/llvm-windres when present, otherwise a GNU-windres →
+`zig rc` translation) for crates like tauri-winres. Flint uses `flintc` for target objects or LLVM IR, Zig for
 the C runtime and link, and `rcodesign`/`codesign` for macOS signing.
 
 ### Verification model

@@ -151,6 +151,18 @@ struct BuildArgs {
 }
 
 pub fn run() -> i32 {
+    // Bare invocation prints help and exits 0 (like cargo). Besides
+    // being friendlier, this keeps the documented self-host claim true:
+    // the smoke-run executes artifacts with no arguments, and clap's
+    // default missing-subcommand exit code (2) failed `omnibuild
+    // release` on OmniBuild itself.
+    if std::env::args_os().len() == 1 {
+        use clap::CommandFactory;
+        let mut command = Cli::command();
+        let _ = command.print_help();
+        println!();
+        return 0;
+    }
     let cli = Cli::parse();
     match execute(cli) {
         Ok(()) => 0,

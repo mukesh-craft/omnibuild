@@ -72,6 +72,25 @@ impl Adapter for CargoAdapter {
                 context.target.rust_triple
             );
         }
+        if cross && context.target.os == "windows" && context.target.arch == "aarch64" {
+            bail!(
+                "Rust aarch64-pc-windows-gnullvm expects an LLVM-MinGW (lld-link/ucrt) linker; zig cc provides a MinGW-gnu link instead"
+            );
+        }
+        if cross && context.target.os == "android" {
+            bail!(
+                "cross-building for Android needs an Android NDK sysroot (libdl/liblog/libm stubs), which zig cannot provide; run OmniBuild on Android (Termux) instead"
+            );
+        }
+        if build_std && wasi {
+            // Fail fast instead of compiling std for minutes and dying
+            // in rust-lld: a build-std sysroot has no WASI crt1/libc.a.
+            bail!(
+                "Rust std for `{}` is not installed and `-Z build-std` cannot link WASI binaries (no crt1-command.o/libc.a in a build-std sysroot); install the target std with `rustup target add {}`",
+                context.target.rust_triple,
+                context.target.rust_triple
+            );
+        }
 
         let release = context.mode != "debug";
         let mut spec = CommandSpec::new(PathBuf::from(cargo_path), context.root);
@@ -1311,34 +1330,278 @@ fn zig_program_for_cross() -> Result<String> {
         .ok_or_else(|| anyhow!("zig not found; install zig for Rust cross-linking"))
 }
 
-fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
-    let program = zig_program_for_cross()?;
+fn windows_lib_prefix(arch: &str) -> &'static str {
+    match arch {
+        "aarch64" => "aarch64-w64-mingw32",
+        _ => "x86_64-w64-mingw32",
+    }
+}
 
-    let filters = match context.target.os {
+const SYNCHRONIZATION_DEF: &str = "LIBRARY Synchronization.dll\nEXPORTS\nSignalObjectAndWait\nWaitOnAddress\nWakeAllConditionVariable\nWakeByAddressAll\nWakeByAddressSingle\nWakeConditionVariable\n";
+
+/// Extra directories searched when resolving `-l<name>` for Windows (in
+/// addition to the `-L` dirs rustc passes): host MinGW sysroot lib dirs,
+/// the rustc sysroot lib dirs, and our synthesized import-libs dir.
+fn windows_extra_lib_dirs(context: &BuildContext<'_>) -> Vec<PathBuf> {
+    if context.target.os != "windows" {
+        return Vec::new();
+    }
+    fn push_dir(dirs: &mut Vec<PathBuf>, path: PathBuf) {
+        if path.is_dir() && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
+    let prefix = windows_lib_prefix(context.target.arch);
+    let mut dirs = Vec::new();
+    for base in ["/opt/homebrew", "/usr/local", "/usr"] {
+        push_dir(&mut dirs, Path::new(base).join(prefix).join("lib"));
+    }
+    // Homebrew mingw-w64 layout: <cellar>/mingw-w64/<ver>/bin/<prefix>-gcc
+    // with libs under <ver>/toolchain-<arch>/<prefix>/lib.
+    if let Some(gcc) = toolchain::check_tool(&format!("{prefix}-gcc"), None, None).path
+        && let Ok(canon) = fs::canonicalize(&gcc)
+    {
+        let mut current = canon.parent().map(Path::to_path_buf);
+        for _ in 0..5 {
+            let Some(dir) = current else { break };
+            push_dir(
+                &mut dirs,
+                dir.join(format!("toolchain-{}/{prefix}/lib", context.target.arch)),
+            );
+            push_dir(&mut dirs, dir.join(prefix).join("lib"));
+            current = dir.parent().map(Path::to_path_buf);
+        }
+    }
+    if let Some(sysroot) = toolchain::rust_sysroot() {
+        let base = Path::new(&sysroot)
+            .join("lib/rustlib")
+            .join(context.target.rust_triple)
+            .join("lib");
+        push_dir(&mut dirs, base.join("self-contained"));
+        push_dir(&mut dirs, base);
+    }
+    dirs
+}
+
+/// rustc links `-lsynchronization` (std's WaitOnAddress/WakeByAddress*),
+/// but zig ships no synchronization import library, so the link fails
+/// even though the symbols are few and stable. Synthesize the import
+/// library with dlltool (zig's own dlltool works, so this needs no
+/// MinGW installation) and return its directory for `-l` resolution.
+fn ensure_synchronization_import_lib(
+    context: &BuildContext<'_>,
+    zig_program: &str,
+) -> Option<PathBuf> {
+    if context.target.os != "windows" {
+        return None;
+    }
+    let machine = match context.target.arch {
+        "x86_64" => "i386:x86-64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    let dir = context.work_dir.join("windows-import-libs");
+    let out = dir.join("libsynchronization.a");
+    if out.is_file() {
+        return Some(dir);
+    }
+    fs::create_dir_all(&dir).ok()?;
+    let def = dir.join("synchronization.def");
+    fs::write(&def, SYNCHRONIZATION_DEF).ok()?;
+    let prefix = windows_lib_prefix(context.target.arch);
+    let mut candidates: Vec<(String, Vec<String>)> =
+        vec![(zig_program.to_string(), vec!["dlltool".to_string()])];
+    for tool in ["llvm-dlltool", &format!("{prefix}-dlltool"), "dlltool"] {
+        if let Some(path) = toolchain::check_tool(tool, None, None).path {
+            candidates.push((path, Vec::new()));
+        }
+    }
+    for (program, lead) in candidates {
+        let mut spec = CommandSpec::new(PathBuf::from(&program), context.work_dir);
+        for arg in &lead {
+            spec.arg(arg.clone());
+        }
+        spec.arg("-d");
+        spec.arg(def.display().to_string());
+        spec.arg("-l");
+        spec.arg(out.display().to_string());
+        spec.arg("-m");
+        spec.arg(machine);
+        spec.timeout(context.timeout);
+        let log = dir.join("synchronization-dlltool.log");
+        if let Ok(output) = exec::run(&spec, &log)
+            && output.success
+            && out.is_file()
+        {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+const WINDOWS_LIB_SEARCH_FN: &str = r#"search_lib_dirs() {
+  _sl_name=$1
+  _sl_dirs=$2
+  _sl_oldifs=$IFS
+  IFS=:
+  for _sl_dir in $_sl_dirs; do
+    [ -n "$_sl_dir" ] || continue
+    for _sl_cand in "${_sl_name}" "lib${_sl_name}.a" "lib${_sl_name}.dll.a" "${_sl_name}.a" "${_sl_name}.lib" "lib${_sl_name}.lib"; do
+      if [ -f "$_sl_dir/$_sl_cand" ]; then IFS=$_sl_oldifs; printf '%s' "$_sl_dir/$_sl_cand"; return 0; fi
+    done
+    case "$_sl_name" in
+      *.dll)
+        _sl_base=${_sl_name%.dll}
+        for _sl_cand in "lib${_sl_base}.a" "lib${_sl_base}.dll.a" "${_sl_base}.dll.lib" "lib${_sl_base}.lib"; do
+          if [ -f "$_sl_dir/$_sl_cand" ]; then IFS=$_sl_oldifs; printf '%s' "$_sl_dir/$_sl_cand"; return 0; fi
+        done ;;
+    esac
+  done
+  IFS=$_sl_oldifs
+  return 1
+}
+find_windows_lib() {
+  if search_lib_dirs "$1" "$ldirs"; then return 0; fi
+  case "$1" in
+    synchronization|*.dll|*.*.*) search_lib_dirs "$1" "$extra_lib_dirs" ;;
+    *) return 1 ;;
+  esac
+}
+"#;
+
+const WINDOWS_LDIR_COLLECT_PASS: &str = r#"ldirs=
+n=$#
+i=0
+while [ "$i" -lt "$n" ]; do
+  arg=$1
+  shift
+  case "$arg" in
+    -L)
+      if [ "$#" -gt 0 ]; then
+        _ld=$1; shift; i=$((i+1))
+        _ld=${_ld#native=}
+        ldirs="${ldirs:+$ldirs:}$_ld"
+        set -- "$@" "-L" "$_ld"
+      fi ;;
+    -L*)
+      _ld=${arg#-L}
+      _ld=${_ld#native=}
+      ldirs="${ldirs:+$ldirs:}$_ld"
+      set -- "$@" "$arg" ;;
+    --library-path=*)
+      _ld=${arg#--library-path=}
+      _ld=${_ld#native=}
+      ldirs="${ldirs:+$ldirs:}$_ld"
+      set -- "$@" "$arg" ;;
+    --library-path)
+      if [ "$#" -gt 0 ]; then
+        _ld=$1; shift; i=$((i+1))
+        _ld=${_ld#native=}
+        ldirs="${ldirs:+$ldirs:}$_ld"
+        set -- "$@" "--library-path" "$_ld"
+      fi ;;
+    *) set -- "$@" "$arg" ;;
+  esac
+  i=$((i+1))
+done
+"#;
+
+const WINDOWS_LINKER_TRANSFORMS: &str = r#"    -Wl,*.def) set -- "$@" "${arg#-Wl,}" ;;
+    -l)
+      if [ "$#" -gt 0 ]; then
+        _lname=$1; shift; i=$((i+1))
+        _resolved=$(find_windows_lib "$_lname")
+        if [ -n "$_resolved" ]; then set -- "$@" "$_resolved"; else set -- "$@" "-l" "$_lname"; fi
+      else
+        set -- "$@" "-l"
+      fi ;;
+    -l?*)
+      _lname=${arg#-l}
+      case "$_lname" in
+        :*) set -- "$@" "$arg" ;;
+        *)
+          _resolved=$(find_windows_lib "$_lname")
+          if [ -n "$_resolved" ]; then set -- "$@" "$_resolved"; else set -- "$@" "$arg"; fi ;;
+      esac ;;
+"#;
+
+/// Generated `zig cc` linker wrapper body.
+///
+/// Windows (issue #2): a first pass collects every `-L`/`--library-path`
+/// directory, then the filtering pass additionally
+/// - rewrites `-Wl,<path>.def` to the bare `.def` path (zig rejects it
+///   as a `-Wl` linker arg but accepts `.def` files positionally), and
+/// - rewrites `-l<name>` to the explicit import-library path when
+///   `lib<name>.a`/`lib<name>.dll.a`/`<name>.a`/`<name>.lib` (or the
+///   `.dll` itself) exists in a `-L` dir — this is how GNU ld resolves
+///   versioned names like `windows.0.53.0` from windows-targets, which
+///   zig only searches for as `.dll` filenames. Names with dots (and
+///   `synchronization`, which zig lacks entirely) also search the
+///   host MinGW dirs in `extra_lib_dirs`.
+fn cross_linker_wrapper_script(
+    zig: &str,
+    zig_triple: &str,
+    os: &str,
+    extra_lib_dirs: &[PathBuf],
+) -> String {
+    let windows = os == "windows";
+    let filters = match os {
         "windows" => {
             "    -Wl,--fix-cortex-a53-843419|-nodefaultlibs|-Wl,-Bdynamic|-Wl,-Bstatic|-l:libpthread.a|-lmsvcrt|-lmingwex|-lmingw32|-lgcc) ;;\n    -lgcc_eh) set -- \"$@\" \"-lunwind\" ;;\n"
         }
         "macos" => "    -Wl,--fix-cortex-a53-843419|-liconv) ;;\n",
         _ => "    -Wl,--fix-cortex-a53-843419) ;;\n",
     };
-    let link = context.work_dir.join("cargo-linker.sh");
-    let mut body = format!(
-        "#!/bin/sh\nn=$#\ni=0\nwhile [ \"$i\" -lt \"$n\" ]; do\n  arg=$1\n  shift\n  case \"$arg\" in\n{filters}    *) set -- \"$@\" \"$arg\" ;;\n  esac\n  i=$((i+1))\ndone\nexec "
-    );
-    body.push_str(&shell_quote(&program));
-    for arg in ["cc", "-target", context.target.zig_triple] {
+    let mut body = String::from("#!/bin/sh\n");
+    if windows {
+        let joined = extra_lib_dirs
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":");
+        body.push_str("set -f\n");
+        body.push_str(&format!("extra_lib_dirs={}\n", shell_quote(&joined)));
+        body.push_str(WINDOWS_LIB_SEARCH_FN);
+        body.push_str(WINDOWS_LDIR_COLLECT_PASS);
+    }
+    body.push_str(&format!(
+        "n=$#\ni=0\nwhile [ \"$i\" -lt \"$n\" ]; do\n  arg=$1\n  shift\n  case \"$arg\" in\n{filters}"
+    ));
+    if windows {
+        body.push_str(WINDOWS_LINKER_TRANSFORMS);
+    }
+    body.push_str("    *) set -- \"$@\" \"$arg\" ;;\n  esac\n  i=$((i+1))\ndone\nexec ");
+    body.push_str(&shell_quote(zig));
+    for arg in ["cc", "-target", zig_triple] {
         body.push(' ');
         body.push_str(&shell_quote(arg));
     }
     body.push_str(" \"$@\"\n");
-    fs::write(&link, body)
+    body
+}
+
+fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
+    let program = zig_program_for_cross()?;
+    let mut extra_dirs = windows_extra_lib_dirs(context);
+    if let Some(dir) = ensure_synchronization_import_lib(context, &program)
+        && !extra_dirs.contains(&dir)
+    {
+        extra_dirs.insert(0, dir);
+    }
+    let script = cross_linker_wrapper_script(
+        &program,
+        context.target.zig_triple,
+        context.target.os,
+        &extra_dirs,
+    );
+    let link = context.work_dir.join("cargo-linker.sh");
+    fs::write(&link, &script)
         .with_context(|| format!("cannot write linker wrapper {}", link.display()))?;
     make_executable(&link)?;
     let link = fs::canonicalize(&link)
         .with_context(|| format!("cannot resolve linker wrapper {}", link.display()))?;
     Ok(link.display().to_string())
 }
-
 struct CrossTools {
     cc: String,
     cxx: String,
@@ -1461,40 +1724,162 @@ fn sign_macos_artifact(context: &BuildContext<'_>, artifact: &Path) -> Result<Co
     Ok(command)
 }
 
+fn write_tool_shim(
+    context: &BuildContext<'_>,
+    file_name: &str,
+    program: &str,
+    lead_args: &[&str],
+) -> Result<()> {
+    let path = context.work_dir.join(file_name);
+    let mut body = String::from("#!/bin/sh\nexec ");
+    body.push_str(&shell_quote(program));
+    for arg in lead_args {
+        body.push(' ');
+        body.push_str(&shell_quote(arg));
+    }
+    body.push_str(" \"$@\"\n");
+    fs::write(&path, body)
+        .with_context(|| format!("cannot write Windows cross-tool {}", path.display()))?;
+    make_executable(&path)
+}
+
+/// GNU-windres → `zig rc` (MS rc.exe-compatible) translation shim.
+///
+/// tauri-winres/embed-resource drives `<prefix>-windres` with GNU
+/// windres arguments and expects a COFF object back. `zig rc` emits a
+/// `.res` instead; the zig linker accepts `.res` content even when the
+/// file is named `.o` (verified), so naming is not a problem there.
+/// Mapping: `-i` input and `-o` output become positionals after `--`,
+/// `-I` include dirs stay `-i` for zig rc (its `-i` is include path,
+/// not input!), `-D`→`-d`, `-U`→`-u`, `-c`/`-l` pass through, and
+/// format/target/preprocessor flags are dropped (zig rc always emits
+/// `.res` and runs its own preprocessor).
+fn windres_wrapper_script(zig: &str) -> String {
+    let mut body = String::from(concat!(
+        "#!/bin/sh\nset -f\ninput=\noutput=\nn=$#\ni=0\n",
+        "while [ \"$i\" -lt \"$n\" ]; do\n",
+        "  arg=$1\n  shift\n",
+        "  case \"$arg\" in\n",
+        "    -i) if [ \"$#\" -gt 0 ] || [ \"$i\" -lt \"$n\" ]; then input=$1; shift; i=$((i+1)); fi ;;\n",
+        "    -i?*) input=${arg#-i} ;;\n",
+        "    --input) if [ \"$i\" -lt \"$n\" ]; then input=$1; shift; i=$((i+1)); fi ;;\n",
+        "    --input=*) input=${arg#--input=} ;;\n",
+        "    -o) if [ \"$i\" -lt \"$n\" ]; then output=$1; shift; i=$((i+1)); fi ;;\n",
+        "    -o?*) output=${arg#-o} ;;\n",
+        "    --output) if [ \"$i\" -lt \"$n\" ]; then output=$1; shift; i=$((i+1)); fi ;;\n",
+        "    --output=*) output=${arg#--output=} ;;\n",
+        "    -O) if [ \"$i\" -lt \"$n\" ]; then shift; i=$((i+1)); fi ;;\n",
+        "    -O?*) ;;\n",
+        "    --output-format) if [ \"$i\" -lt \"$n\" ]; then shift; i=$((i+1)); fi ;;\n",
+        "    --output-format=*) ;;\n",
+        "    -F) if [ \"$i\" -lt \"$n\" ]; then shift; i=$((i+1)); fi ;;\n",
+        "    -F?*) ;;\n",
+        "    --target) if [ \"$i\" -lt \"$n\" ]; then shift; i=$((i+1)); fi ;;\n",
+        "    --target=*) ;;\n",
+        "    -I) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-i\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    -I?*) set -- \"$@\" \"-i\" \"${arg#-I}\" ;;\n",
+        "    --include-dir) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-i\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    --include-dir=*) set -- \"$@\" \"-i\" \"${arg#--include-dir=}\" ;;\n",
+        "    -D) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-d\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    -D?*) set -- \"$@\" \"-d\" \"${arg#-D}\" ;;\n",
+        "    --define) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-d\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    --define=*) set -- \"$@\" \"-d\" \"${arg#--define=}\" ;;\n",
+        "    -U) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-u\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    -U?*) set -- \"$@\" \"-u\" \"${arg#-U}\" ;;\n",
+        "    --undefine) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-u\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    --undefine=*) set -- \"$@\" \"-u\" \"${arg#--undefine=}\" ;;\n",
+        "    -c) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-c\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    -c?*) set -- \"$@\" \"-c\" \"${arg#-c}\" ;;\n",
+        "    --codepage) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-c\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    --codepage=*) set -- \"$@\" \"-c\" \"${arg#--codepage=}\" ;;\n",
+        "    -l) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-l\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    -l?*) set -- \"$@\" \"-l\" \"${arg#-l}\" ;;\n",
+        "    --language) if [ \"$i\" -lt \"$n\" ]; then set -- \"$@\" \"-l\" \"$1\"; shift; i=$((i+1)); fi ;;\n",
+        "    --language=*) set -- \"$@\" \"-l\" \"${arg#--language=}\" ;;\n",
+        "    --preprocessor) if [ \"$i\" -lt \"$n\" ]; then shift; i=$((i+1)); fi ;;\n",
+        "    --preprocessor-arg) if [ \"$i\" -lt \"$n\" ]; then shift; i=$((i+1)); fi ;;\n",
+        "    --preprocessor=*|--preprocessor-arg=*|--use-temp-file|--no-use-temp-file) ;;\n",
+        "    -v|--verbose) set -- \"$@\" \"-v\" ;;\n",
+        "    --*) ;;\n",
+        "    -*) ;;\n",
+        "    *) if [ -z \"$input\" ]; then input=$arg; elif [ -z \"$output\" ]; then output=$arg; fi ;;\n",
+        "  esac\n",
+        "  i=$((i+1))\n",
+        "done\n",
+        "if [ -z \"$input\" ]; then echo \"windres shim: no input file\" >&2; exit 1; fi\n",
+        "if [ -z \"$output\" ]; then output=\"${input}.res\"; fi\n",
+        "exec ",
+    ));
+    body.push_str(&shell_quote(zig));
+    body.push_str(" 'rc' \"$@\" -- \"$input\" \"$output\"\n");
+    body
+}
+
+fn first_tool_path(names: &[String]) -> Option<String> {
+    names
+        .iter()
+        .find_map(|name| toolchain::check_tool(name, None, None).path)
+}
+
 fn write_windows_binutils(context: &BuildContext<'_>) -> Result<Option<String>> {
-    let Some(dlltool) = toolchain::check_tool("llvm-dlltool", None, None)
-        .path
-        .or_else(|| toolchain::check_tool("dlltool", None, None).path)
-    else {
-        return Ok(None);
-    };
-    let Some(ar) = toolchain::check_tool("llvm-ar", None, None)
-        .path
-        .or_else(|| toolchain::check_tool("ar", None, None).path)
-    else {
-        return Ok(None);
-    };
-    let prefix = match (context.target.arch, context.target.abi) {
-        ("aarch64", _) => "aarch64-w64-mingw32",
-        _ => "x86_64-w64-mingw32",
-    };
-    for (name, program) in [
-        (format!("{prefix}-dlltool"), &dlltool),
-        (format!("{prefix}-ar"), &ar),
-    ] {
-        let path = context.work_dir.join(name);
-        let mut body = String::from("#!/bin/sh\nexec ");
-        body.push_str(&shell_quote(program));
-        body.push_str(" \"$@\"\n");
-        fs::write(&path, body)
+    let prefix = windows_lib_prefix(context.target.arch);
+    let zig = toolchain::check_tool("zig", None, None).path;
+    let mut wrote = false;
+
+    // dlltool: real MinGW/LLVM first, zig dlltool as fallback so
+    // zig-only hosts (no MinGW installation) still get working shims.
+    let dlltool_name = format!("{prefix}-dlltool");
+    if let Some(program) = first_tool_path(&[
+        dlltool_name.clone(),
+        "llvm-dlltool".to_string(),
+        "dlltool".to_string(),
+    ]) {
+        write_tool_shim(context, &dlltool_name, &program, &[])?;
+        wrote = true;
+    } else if let Some(zig) = &zig {
+        write_tool_shim(context, &dlltool_name, zig, &["dlltool"])?;
+        wrote = true;
+    }
+
+    // ar: prefixed/LLVM ar, then zig ar, then a generic ar last resort.
+    let ar_name = format!("{prefix}-ar");
+    if let Some(program) = first_tool_path(&[ar_name.clone(), "llvm-ar".to_string()]) {
+        write_tool_shim(context, &ar_name, &program, &[])?;
+        wrote = true;
+    } else if let Some(zig) = &zig {
+        write_tool_shim(context, &ar_name, zig, &["ar"])?;
+        wrote = true;
+    } else if let Some(program) = first_tool_path(&["ar".to_string()]) {
+        write_tool_shim(context, &ar_name, &program, &[])?;
+        wrote = true;
+    }
+
+    // windres (issue #2): real windres/llvm-windres when installed,
+    // otherwise a GNU-windres → zig rc translation shim. embed-resource
+    // looks this binary up by its target-prefixed name in PATH.
+    let windres_name = format!("{prefix}-windres");
+    if let Some(program) = first_tool_path(&[
+        windres_name.clone(),
+        "windres".to_string(),
+        "llvm-windres".to_string(),
+    ]) {
+        write_tool_shim(context, &windres_name, &program, &[])?;
+        wrote = true;
+    } else if let Some(zig) = &zig {
+        let path = context.work_dir.join(&windres_name);
+        fs::write(&path, windres_wrapper_script(zig))
             .with_context(|| format!("cannot write Windows cross-tool {}", path.display()))?;
         make_executable(&path)?;
+        wrote = true;
+    }
+
+    if !wrote {
+        return Ok(None);
     }
     let path = fs::canonicalize(context.work_dir)
         .with_context(|| format!("cannot resolve {}", context.work_dir.display()))?;
     Ok(Some(path.display().to_string()))
 }
-
 fn find_wasm_artifact(dir: &Path, preferred: &str) -> Result<PathBuf> {
     let preferred_path = dir.join(format!("{preferred}.wasm"));
     if preferred_path.is_file() {
@@ -1676,6 +2061,143 @@ mod tests {
                 "-o",
                 "main.o",
                 "arg with space"
+            ]
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    fn fake_zig_echo(dir: &Path) -> PathBuf {
+        let fake = dir.join("zig");
+        fs::write(&fake, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        make_executable(&fake).unwrap();
+        fake
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_linker_wrapper_translates_def_and_versioned_libs() {
+        let base = std::env::temp_dir().join(format!("omnibuild-winlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let libdir = base.join("libs");
+        let extradir = base.join("extra");
+        fs::create_dir_all(&libdir).unwrap();
+        fs::create_dir_all(&extradir).unwrap();
+        for name in ["libwindows.0.53.0.a", "WebView2Loader.dll"] {
+            fs::write(libdir.join(name), b"dummy").unwrap();
+        }
+        fs::write(extradir.join("libsynchronization.a"), b"dummy").unwrap();
+        let fake = fake_zig_echo(&base);
+        let wrapper = base.join("cargo-linker.sh");
+        fs::write(
+            &wrapper,
+            cross_linker_wrapper_script(
+                &fake.display().to_string(),
+                "x86_64-windows-gnu",
+                "windows",
+                std::slice::from_ref(&extradir),
+            ),
+        )
+        .unwrap();
+        make_executable(&wrapper).unwrap();
+
+        let output = std::process::Command::new(&wrapper)
+            .args([
+                "-Wl,/tmp/list.def",
+                "-lwindows.0.53.0",
+                "-lWebView2Loader.dll",
+                "-lsynchronization",
+                "-lkernel32",
+                "-l:libpthread.a",
+                "-lmsvcrt",
+                "-lgcc_eh",
+                "-nodefaultlibs",
+                "-Wl,-Bdynamic",
+                "-L",
+                &libdir.display().to_string(),
+                "-shared",
+                "-o",
+                "out.dll",
+            ])
+            .output()
+            .expect("run wrapper");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let got: Vec<&str> = stdout.lines().collect();
+        let expected = vec![
+            "cc".to_string(),
+            "-target".to_string(),
+            "x86_64-windows-gnu".to_string(),
+            "/tmp/list.def".to_string(),
+            libdir.join("libwindows.0.53.0.a").display().to_string(),
+            libdir.join("WebView2Loader.dll").display().to_string(),
+            extradir.join("libsynchronization.a").display().to_string(),
+            "-lkernel32".to_string(),
+            "-lunwind".to_string(),
+            "-L".to_string(),
+            libdir.display().to_string(),
+            "-shared".to_string(),
+            "-o".to_string(),
+            "out.dll".to_string(),
+        ];
+        assert_eq!(got, expected.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windres_wrapper_translates_gnu_args_to_zig_rc() {
+        let base = std::env::temp_dir().join(format!("omnibuild-windres-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let fake = fake_zig_echo(&base);
+        let wrapper = base.join("x86_64-w64-mingw32-windres");
+        fs::write(
+            &wrapper,
+            windres_wrapper_script(&fake.display().to_string()),
+        )
+        .unwrap();
+        make_executable(&wrapper).unwrap();
+
+        let output = std::process::Command::new(&wrapper)
+            .args([
+                "-Ocoff",
+                "-i",
+                "app.rc",
+                "-o",
+                "app.o",
+                "-I",
+                "include dir",
+                "-DFOO=1",
+                "--include-dir=other",
+                "--target=x86_64-w64-mingw32",
+            ])
+            .output()
+            .expect("run windres shim");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let got: Vec<&str> = stdout.lines().collect();
+        assert_eq!(
+            got,
+            vec![
+                "rc",
+                "-i",
+                "include dir",
+                "-d",
+                "FOO=1",
+                "-i",
+                "other",
+                "--",
+                "app.rc",
+                "app.o"
             ]
         );
         let _ = fs::remove_dir_all(&base);
