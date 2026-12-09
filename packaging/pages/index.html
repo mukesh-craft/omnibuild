@@ -166,6 +166,8 @@ h3{font-family:var(--font-display);letter-spacing:-.01em}
 .steps4 li.on .n{background:var(--accent);border-color:var(--accent);color:#fff}
 .steps4 li.done{color:var(--secondary)}
 .steps4 li.done .n{background:var(--green);border-color:var(--green);color:#04150a}
+.steps4 li.err{color:var(--secondary)}
+.steps4 li.err .n{background:var(--red);border-color:var(--red);color:#fff}
 .steps4 b{display:block;color:var(--label);font-size:.98rem;line-height:1.3;margin-bottom:6px}
 @media(max-width:1080px){
   .steps4{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}
@@ -845,6 +847,12 @@ omnibuild plan --target windows-x86_64</pre></div>
     }
     return out;
   }
+  var autoTimer = null;
+  function scheduleRun(){
+    if (!wasmExports) return;
+    if (autoTimer) clearTimeout(autoTimer);
+    autoTimer = setTimeout(runWasm, 250);
+  }
   async function runWasm(){
     if (!wasmExports) { wasmStatus.textContent = "module not loaded yet — try again in a moment"; return; }
     var n = Math.max(0, Math.min(90, parseInt(fibRange.value, 10) || 0));
@@ -875,8 +883,8 @@ omnibuild plan --target windows-x86_64</pre></div>
     setStep("call", "done");
     wasmStatus.textContent = "module loaded · 502 bytes · exports: fib, mix32, reverse_bytes, memory";
   }
-  fibRange.addEventListener("input", function(){ fibVal.textContent = fibRange.value; });
-  function updateByteCount(){ var bc = document.getElementById("byteCount"); if (bc) bc.textContent = new TextEncoder().encode(strInput.value || "").length + " / 64 bytes"; }
+  fibRange.addEventListener("input", function(){ fibVal.textContent = fibRange.value; scheduleRun(); });
+  function updateByteCount(){ var bc = document.getElementById("byteCount"); if (bc) bc.textContent = new TextEncoder().encode(strInput.value || "").length + " / 64 bytes"; scheduleRun(); }
   strInput.addEventListener("input", updateByteCount);
   updateByteCount();
   document.getElementById("wasmRun").addEventListener("click", runWasm);
@@ -902,7 +910,10 @@ omnibuild plan --target windows-x86_64</pre></div>
       await delay(350);
       runWasm();
     }).catch(function(err){
-      wasmStatus.textContent = "WebAssembly unavailable in this browser (" + err + ")";
+      wasmStatus.textContent = "WebAssembly blocked in this preview (CSP). Open the live site to run it: mukesh-craft.github.io/omnibuild";
+      markStep("instantiate", "err");
+      var execTimeEl = document.getElementById("execTime");
+      if (execTimeEl) execTimeEl.textContent = "unavailable here";
     });
   } catch (e) {
     wasmStatus.textContent = "WebAssembly unavailable in this browser (" + e + ")";
