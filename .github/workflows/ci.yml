@@ -6,7 +6,9 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned to 24.04: its apt clang/llvm are LLVM 18, which is the
+    # version the pinned Flint revision builds against.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -18,11 +20,37 @@ jobs:
         with:
           version: 0.17.0
       - uses: bytecodealliance/actions/wasmtime/setup@v1
-      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qemu-user
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build qemu-user clang llvm python3 make
+      - uses: actions/checkout@v4
+        with:
+          repository: mukesh-craft/Flint
+          ref: a592b78d9fec52952d63e9dea75f2b2e609c419d
+          path: flint
+      - name: Build Flint (pinned)
+        working-directory: flint
+        run: bash build.sh
+      - name: Smoke-test Flint
+        run: |
+          ./flint/flintc flint/examples/hello.fl -o "$RUNNER_TEMP/flint-smoke" --no-run
+          "$RUNNER_TEMP/flint-smoke"
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+        env:
+          FLINTC: ${{ github.workspace }}/flint/flintc
+      - name: Cross-build Flint hello for Windows (executed on the windows job)
+        run: |
+          mkdir -p "$RUNNER_TEMP/flint-win"
+          cp tests/fixtures/flint-hello/main.fl "$RUNNER_TEMP/flint-win/main.fl"
+          FLINTC="$PWD/flint/flintc" ./target/debug/omnibuild release \
+            --path "$RUNNER_TEMP/flint-win" --target windows-x86_64 --format text
+          cp "$RUNNER_TEMP/flint-win/dist/flint-win/windows-x86_64/flint-win.exe" \
+            "$RUNNER_TEMP/flint-win-hello.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flint-windows-hello
+          path: ${{ runner.temp }}/flint-win-hello.exe
 
   packaging:
     runs-on: ubuntu-latest
@@ -43,10 +71,10 @@ jobs:
           mkdir -p "$work/src"
           printf '#!/bin/sh\necho "omnibuild 0.1.2"\n' >"$work/src/omnibuild"
           chmod +x "$work/src/omnibuild"
-          tar -czf "$work/omnibuild-0.1.2-linux-x86_64-musl.tar.gz" \
+          tar -czf "$work/omnibuild-0.1.2-linux-x86_64.tar.gz" \
             -C "$work/src" omnibuild
           packaging/debian/build-deb.sh \
-            "$work/omnibuild-0.1.2-linux-x86_64-musl.tar.gz" \
+            "$work/omnibuild-0.1.2-linux-x86_64.tar.gz" \
             0.1.2 amd64 "$work/debs"
           dpkg-deb --info "$work/debs/omnibuild_0.1.2_amd64.deb"
           packaging/apt/build-apt-repo.sh \
@@ -69,16 +97,54 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - run: rustup component add rust-src
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - name: Install LLVM 20 toolchain for Flint
+        # Pinned Flint supports LLVM 18 (apt, ubuntu-24.04) and LLVM 20
+        # (brew llvm@20 here); LLVM 23 changed the APIs again.
+        run: |
+          brew install llvm@20 python make
+          echo "$(brew --prefix llvm@20)/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+        with:
+          repository: mukesh-craft/Flint
+          ref: a592b78d9fec52952d63e9dea75f2b2e609c419d
+          path: flint
+      - name: Build Flint (pinned)
+        working-directory: flint
+        run: bash build.sh
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
-      - run: ./scripts/run-macos.sh ./target/release/omnibuild --version
+      - run: cargo test
+        env:
+          FLINTC: ${{ github.workspace }}/flint/flintc
 
   windows:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - run: rustup component add rust-src
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
-      - run: .\target\release\omnibuild.exe --version
-      - run: .\target\release\omnibuild.exe targets
+      - uses: actions/download-artifact@v4
+        with:
+          name: flint-windows-hello
+          path: ${{ runner.temp }}/flint-win
+      - name: Execute cross-built Flint Windows hello
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'flint-win\flint-win-hello.exe'
+          & $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: cargo test
