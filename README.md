@@ -474,7 +474,7 @@ Verification levels are recorded as:
 | `built` | A build command produced a file, but inspection did not pass. |
 | `inspected` | Format, architecture and executable kind matched the target. |
 | `executed` | The artifact was actually run successfully. |
-| `tested` | Defined by the product plan, but not emitted by the current code. |
+| `tested` | The project's own test suite ran and passed after the build (`--project-tests`). |
 
 Inspection is never reported as runtime success.
 
@@ -780,8 +780,7 @@ selection, invocation, verification, manifests, caching and packaging.
 
 ### Does it run my test suite?
 
-No. The current `run_tests` flag is a runtime smoke test: it executes the produced
-artifact. A real test-suite runner is future work.
+Yes — optionally. `run_tests` is the artifact smoke test; `--project-tests` (or `verification.run_project_tests: true`) additionally runs the project's own suite (`cargo test`, `ctest`, `go test`, `mvn/gradle test`, `npm test`, `swift test`, `dotnet test`, pytest/unittest) and upgrades the level to `tested` when it passes. Cross-target test runs happen only where a runner exists (musl via qemu, WASI via wasmtime).
 
 ### Can it cross-compile Rust?
 
@@ -829,7 +828,7 @@ These are current, intentional limits, not a wish list:
 | macOS distribution | Artifacts are ad-hoc signed, not Developer ID signed or notarized. |
 | Windows toolchain | MinGW/GNU only; MSVC-native builds are not implemented. |
 | Runtime evidence | OmniBuild Windows/macOS artifacts are executed on native CI runners, not on Termux. Flint Windows/macOS artifacts are cross-built but await a working Flint compiler on those hosts. glibc `linux-x86_64` is inspect-only under Termux qemu. |
-| Testing | `verification.run_tests` is an artifact smoke test, not the project's test suite. |
+| Testing | `verification.run_tests` is an artifact smoke test; the project test suite runs only with `--project-tests`, and cross-target only where a runner exists. |
 | Cache | Local final-artifact cache plus reusable Flint runtime objects; no shared or remote cache. |
 | Isolation | No sandbox. Flint cross-builds use per-target scratch dirs and isolated temp/Zig cache paths; build scripts still run with the invoking user's permissions and network access. |
 | Distribution | The APT repository is live on GitHub Pages but unsigned; Termux/Homebrew/winget/Scoop/Chocolatey recipes are in-tree and CI-tested but not yet published to their registries. No crates.io release. |
@@ -841,7 +840,7 @@ Deferred, not implemented:
 
 - Shared/remote caches and compiler intermediate caching beyond Flint runtime objects.
 - Remote workers, scheduling, accounts, billing and a dashboard.
-- Full test-suite runs on native Windows and macOS runners, beyond the artifact smoke test.
+- Broader cross-target test-suite coverage (native Windows/macOS runners; currently native hosts plus musl/qemu and WASI/wasmtime).
 - A native Android Flint cross-build path with an NDK and a RISC-V execution runner.
 - A current Flint compiler build suitable for CI, so native Windows/macOS Flint execution can run automatically.
 - Broader Flint WASI runtime coverage (commands, signals, threads).

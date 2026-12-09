@@ -155,35 +155,62 @@ h3{font-family:var(--font-display);letter-spacing:-.01em}
 .cursor{display:inline-block;width:8px;height:1.05em;background:var(--green-soft);vertical-align:text-bottom;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
 /* wasm lab */
-.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px}
-@media(max-width:900px){.lab{grid-template-columns:1fr}}
 .panel{background:var(--panel);border:1px solid var(--hair);border-radius:20px;padding:28px}
-.panel h3{margin:0 0 8px;font-size:1.14rem;line-height:1.3}
-.panel p{color:var(--secondary);margin:0 0 20px;font-size:.96rem;line-height:1.6}
-.steps{list-style:none;margin:0 0 22px;padding:0;display:grid;gap:12px}
-.steps li{display:flex;gap:12px;align-items:flex-start;color:var(--tertiary);font-size:.93rem;line-height:1.55;transition:color .25s ease}
-.steps li .n{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--hair2);background:transparent;
-  display:grid;place-items:center;font-size:.76rem;font-family:var(--mono);margin-top:1px;line-height:1;transition:all .25s ease}
-.steps li.on{color:var(--label)}
-.steps li.on .n{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
-.steps li.done{color:var(--secondary)}
-.steps li.done .n{background:var(--green);border-color:var(--green);color:#04150a;font-weight:700}
+.lab-panel{padding:28px}
+.steps4{list-style:none;margin:0;padding:0 0 26px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--hair)}
+.steps4 li{padding:2px 22px 2px 0;color:var(--tertiary);font-size:.88rem;line-height:1.55;min-width:0}
+.steps4 li+li{border-left:1px solid var(--hair);padding-left:22px}
+.steps4 .n{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;border:1px solid var(--hair2);
+  font-family:var(--mono);font-size:.82rem;font-weight:700;margin-bottom:12px;color:var(--secondary);transition:all .25s ease}
+.steps4 li.on{color:var(--secondary)}
+.steps4 li.on .n{background:var(--accent);border-color:var(--accent);color:#fff}
+.steps4 li.done{color:var(--secondary)}
+.steps4 li.done .n{background:var(--green);border-color:var(--green);color:#04150a}
+.steps4 b{display:block;color:var(--label);font-size:.98rem;line-height:1.3;margin-bottom:6px}
+@media(max-width:1080px){
+  .steps4{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:24px}
+  .steps4 li:nth-child(3){border-left:none;padding-left:0}
+}
+@media(max-width:560px){
+  .steps4{grid-template-columns:minmax(0,1fr);row-gap:20px}
+  .steps4 li{border-left:none !important;padding-left:0 !important}
+}
+.lab-grid{display:grid;grid-template-columns:minmax(290px,.85fr) minmax(0,1.3fr);gap:28px;padding-top:26px}
+@media(max-width:900px){.lab-grid{grid-template-columns:minmax(0,1fr)}}
 .field{margin-bottom:22px}
 .field label{display:block;font-size:.78rem;font-weight:600;letter-spacing:.07em;line-height:1.3;text-transform:uppercase;color:var(--tertiary);margin-bottom:9px}
 .field input[type="text"]{width:100%;background:var(--well);border:1px solid var(--hair2);border-radius:12px;color:var(--label);
   font-family:var(--mono);font-size:1rem;line-height:1.35;padding:13px 15px}
 .field input[type="text"]:focus{border-color:var(--accent);outline:none;box-shadow:0 0 0 4px rgba(255,77,36,.25)}
+.byte-count{margin:8px 0 0;text-align:right;font-family:var(--mono);font-size:.78rem;color:var(--tertiary);line-height:1.4}
 input[type="range"]{width:100%;accent-color:var(--accent);height:28px;margin:0}
 .range-row{display:flex;align-items:center;gap:14px}
 .range-val{font-family:var(--mono);font-size:1.3rem;font-weight:600;line-height:1;color:var(--label);min-width:52px;text-align:right}
-.wasm-out{background:var(--well);border:1px solid var(--hair);border-radius:16px;padding:18px 20px;font-family:var(--mono);font-size:.9rem;line-height:1.9;min-height:160px;overflow-x:auto;white-space:pre}
+.run-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.wasm-status{font-family:var(--mono);font-size:.8rem;color:var(--tertiary);line-height:1.5;margin:0;min-width:0}
+.panel .wasm-note{margin:18px 0 0;color:var(--tertiary);font-size:.83rem;line-height:1.55;font-family:var(--mono)}
+.wasm-hash{margin:10px 0 0;font-family:var(--mono);font-size:.78rem;color:var(--tertiary);line-height:1.5;overflow-wrap:anywhere}
+.lab-outputs{display:grid;gap:16px;align-content:start;min-width:0}
+.well{background:var(--well);border:1px solid var(--hair);border-radius:16px;overflow:hidden;min-width:0}
+.well-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 16px;
+  background:rgba(255,255,255,.05);border-bottom:1px solid var(--hair);
+  font-family:var(--mono);font-size:.72rem;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--tertiary);line-height:1.4}
+.well-head .exec-time{color:var(--green-soft);text-transform:none;letter-spacing:.02em;font-weight:600;white-space:nowrap}
+.legend{white-space:nowrap}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;background:rgba(52,199,89,.35);border:1px solid var(--green);margin-right:7px;vertical-align:-1px}
+.wasm-out{padding:18px 20px;font-family:var(--mono);font-size:.92rem;line-height:1.9;min-height:118px;
+  white-space:pre-wrap;overflow-wrap:anywhere}
 .wasm-out .k{color:var(--tertiary)}
 .wasm-out .v{color:var(--green-soft)}
 .wasm-out .t{color:var(--sky)}
-.hexview{margin-top:16px;background:var(--well);border:1px solid var(--hair);border-radius:16px;padding:16px 18px;font-family:var(--mono);font-size:.83rem;line-height:1.75;overflow-x:auto;white-space:pre}
-.hexview .addr{color:var(--tertiary)}
-.hexview .chg{color:var(--green-soft);font-weight:700}
-.panel .wasm-note{margin:16px 0 0;color:var(--tertiary);font-size:.83rem;line-height:1.55;font-family:var(--mono)}
+.hexview{padding:14px 16px;font-family:var(--mono);font-size:.83rem}
+.hexrow{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:3px 0}
+.hexrow .addr{color:var(--tertiary);flex:none}
+.hexrow .bytes{display:flex;gap:5px;flex-wrap:wrap}
+.hexrow .byte{padding:2px 6px;border-radius:5px;background:rgba(255,255,255,.06);color:var(--secondary);line-height:1.45}
+.hexrow .byte.chg{background:rgba(52,199,89,.16);color:var(--green-soft);font-weight:700}
+.hexrow .ascii{color:var(--label);background:rgba(255,255,255,.04);padding:2px 8px;border-radius:5px;line-height:1.45;overflow-wrap:anywhere}
 /* cards */
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:18px}
 .card{background:var(--panel);border:1px solid var(--hair);border-radius:18px;padding:26px;
@@ -266,6 +293,7 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
   section{padding-bottom:50px}
   .marquee{margin-bottom:50px}
   .panel{padding:24px 20px}
+  .lab-panel{padding:24px 20px}
   .card,.level-panel{padding:22px}
 }
 @media(prefers-reduced-motion:reduce){
@@ -293,6 +321,18 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
   transition:color .35s ease}
 .giant-wrap:hover .giant-word{color:#2b2b31}
 @media(max-width:760px){.hero-meta{margin-top:28px}}
+.verify-card{margin-top:14px}
+.apt-details{margin-top:14px}
+.apt-details ul{margin:10px 0 4px;padding-left:20px;color:var(--secondary);line-height:1.7}
+.apt-details li{margin:3px 0;overflow-wrap:anywhere}
+.apt-details code{font-family:var(--mono);font-size:.86em}
+.manifest-view{margin:0;padding:22px 24px 26px;font-family:var(--mono);font-size:.85rem;line-height:1.8;min-height:248px;overflow-x:auto;white-space:pre;color:var(--secondary)}
+.manifest-view .mk{color:var(--sky)}
+.manifest-view .ms{color:var(--green-soft)}
+.manifest-view .mn{color:var(--amber)}
+.manifest-view .mb{color:var(--label);font-weight:700}
+.manifest-view .cm{color:var(--tertiary)}
+.matrix-scroll{box-shadow:inset -28px 0 28px -28px rgba(0,0,0,.65)}
 </style>
 </head>
 <body>
@@ -352,9 +392,9 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
           <a class="btn" href="#wasm">Try the live WASM lab ↓</a>
         </div>
         <div class="stats" aria-label="Project facts">
-          <div class="stat reveal"><div class="num"><span data-count="10">0</span></div><div class="lbl">Target registry entries</div></div>
-          <div class="stat reveal"><div class="num"><span data-count="10">0</span></div><div class="lbl">Build adapters</div></div>
-          <div class="stat reveal"><div class="num"><span data-count="4">0</span></div><div class="lbl">Verification levels</div></div>
+          <div class="stat reveal"><div class="num"><span data-count="10">10</span></div><div class="lbl">Target registry entries</div></div>
+          <div class="stat reveal"><div class="num"><span data-count="10">10</span></div><div class="lbl">Build adapters</div></div>
+          <div class="stat reveal"><div class="num"><span data-count="4">4</span></div><div class="lbl">Verification levels</div></div>
           <div class="stat reveal"><div class="num">1</div><div class="lbl">Binary · zero services</div></div>
         </div>
         <div class="hero-meta"><span class="scroll-cue">Scroll<i aria-hidden="true"></i></span><span>Latest verification — <b id="rotator">inspected</b></span><span>v0.1.2 · 10 targets · 10 adapters</span></div>
@@ -376,9 +416,55 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
               <button class="chip" data-scenario="2" aria-pressed="false">Headless GUI</button>
               <button class="chip" data-scenario="3" aria-pressed="false">Project tests</button>
               <button class="chip" id="playpause" aria-pressed="false">❚❚ Pause</button>
+              <button class="chip" id="manifestToggle" aria-pressed="false">manifest.json</button>
             </span>
           </div>
           <div class="term-body" id="termBody" aria-label="Animated terminal demonstration"><span class="cursor" aria-hidden="true"></span></div>
+          <pre class="manifest-view" id="manifestView" hidden tabindex="0"><span class="cm">// sample — dist/demo/windows-x86_64/manifest.json (schema_version 1)</span>
+{
+  <span class="mk">"schema_version"</span>: <span class="mn">1</span>,
+  <span class="mk">"project"</span>: <span class="ms">"demo"</span>,
+  <span class="mk">"adapter"</span>: <span class="ms">"cargo"</span>,
+  <span class="mk">"target"</span>: {
+    <span class="mk">"id"</span>: <span class="ms">"windows-x86_64"</span>,
+    <span class="mk">"os"</span>: <span class="ms">"windows"</span>,
+    <span class="mk">"arch"</span>: <span class="ms">"x86_64"</span>,
+    <span class="mk">"abi"</span>: <span class="ms">"gnu"</span>,
+    <span class="mk">"llvm_triple"</span>: <span class="ms">"x86_64-windows-gnu"</span>,
+    <span class="mk">"binary_format"</span>: <span class="ms">"PE"</span>
+  },
+  <span class="mk">"build_mode"</span>: <span class="ms">"release"</span>,
+  <span class="mk">"source"</span>: { <span class="mk">"path"</span>: <span class="ms">"."</span>, <span class="mk">"git_commit"</span>: <span class="ms">"0f919b8"</span>, <span class="mk">"git_dirty"</span>: <span class="mb">false</span> },
+  <span class="mk">"status"</span>: <span class="ms">"success"</span>,
+  <span class="mk">"verification"</span>: {
+    <span class="mk">"level"</span>: <span class="ms">"executed"</span>,
+    <span class="mk">"checks"</span>: [
+      { <span class="mk">"name"</span>: <span class="ms">"file exists"</span>, <span class="mk">"passed"</span>: <span class="mb">true</span>, <span class="mk">"detail"</span>: <span class="ms">"dist/demo/windows-x86_64/demo.exe"</span> },
+      { <span class="mk">"name"</span>: <span class="ms">"artifact is not empty"</span>, <span class="mk">"passed"</span>: <span class="mb">true</span>, <span class="mk">"detail"</span>: <span class="ms">"812345 bytes"</span> },
+      { <span class="mk">"name"</span>: <span class="ms">"binary format"</span>, <span class="mk">"passed"</span>: <span class="mb">true</span>, <span class="mk">"detail"</span>: <span class="ms">"expected PE, got PE"</span> },
+      { <span class="mk">"name"</span>: <span class="ms">"architecture"</span>, <span class="mk">"passed"</span>: <span class="mb">true</span>, <span class="mk">"detail"</span>: <span class="ms">"expected x86_64, got x86_64"</span> },
+      { <span class="mk">"name"</span>: <span class="ms">"executable kind"</span>, <span class="mk">"passed"</span>: <span class="mb">true</span>, <span class="mk">"detail"</span>: <span class="ms">"executable"</span> }
+    ]
+  },
+  <span class="mk">"toolchain"</span>: { <span class="mk">"cargo"</span>: <span class="ms">"1.99.1"</span>, <span class="mk">"zig"</span>: <span class="ms">"0.15.1"</span> },
+  <span class="mk">"artifact"</span>: {
+    <span class="mk">"path"</span>: <span class="ms">"dist/demo/windows-x86_64/demo.exe"</span>,
+    <span class="mk">"file_name"</span>: <span class="ms">"demo.exe"</span>,
+    <span class="mk">"size"</span>: <span class="mn">812345</span>,
+    <span class="mk">"sha256"</span>: <span class="ms">"b69f5175c8d24e71a3f05c92d8174e6b53fa09c21d784e5f6a93b82c47d1e650"</span>,
+    <span class="mk">"format"</span>: <span class="ms">"PE"</span>,
+    <span class="mk">"architecture"</span>: <span class="ms">"x86_64"</span>,
+    <span class="mk">"kind"</span>: <span class="ms">"executable"</span>
+  },
+  <span class="mk">"commands"</span>: [
+    { <span class="mk">"program"</span>: <span class="ms">"cargo"</span>, <span class="mk">"args"</span>: [<span class="ms">"build"</span>, <span class="ms">"--release"</span>], <span class="mk">"cwd"</span>: <span class="ms">"."</span>, <span class="mk">"exit_code"</span>: <span class="mn">0</span>, <span class="mk">"success"</span>: <span class="mb">true</span>, <span class="mk">"timed_out"</span>: <span class="mb">false</span>, <span class="mk">"duration_ms"</span>: <span class="mn">42110</span>, <span class="mk">"log"</span>: <span class="ms">"dist/demo/windows-x86_64/build.log"</span> }
+  ],
+  <span class="mk">"run"</span>: { <span class="mk">"program"</span>: <span class="ms">"dist/demo/windows-x86_64/demo.exe"</span>, <span class="mk">"args"</span>: [], <span class="mk">"cwd"</span>: <span class="ms">"."</span>, <span class="mk">"exit_code"</span>: <span class="mn">0</span>, <span class="mk">"success"</span>: <span class="mb">true</span>, <span class="mk">"timed_out"</span>: <span class="mb">false</span>, <span class="mk">"duration_ms"</span>: <span class="mn">12</span>, <span class="mk">"log"</span>: <span class="ms">"dist/demo/windows-x86_64/run.log"</span> },
+  <span class="mk">"test_run"</span>: <span class="mb">null</span>,
+  <span class="mk">"cache"</span>: <span class="mb">null</span>,
+  <span class="mk">"error"</span>: <span class="mb">null</span>,
+  <span class="mk">"generated_at_unix"</span>: <span class="mn">1796819791</span>
+}</pre>
         </div>
       </section>
 
@@ -386,14 +472,15 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
         <p class="sec-tag reveal"><span>(02)</span>Live WASM lab</p>
         <h2 class="reveal">Run a real artifact, right here</h2>
         <p class="sub reveal">This is not a recording. The module below is a genuine WebAssembly binary (502 bytes, compiled from C) embedded in this page — the same artifact class OmniBuild inspects and executes under wasmtime on the CLI. Here is exactly what happens when you press Run:</p>
-        <div class="lab">
-          <div class="panel reveal">
-            <ol class="steps" id="wasmSteps">
-              <li data-step="compile" class="done"><span class="n">1</span><span><b>Compile</b> — C source compiled with <code>clang --target=wasm32-freestanding</code> into a 502-byte module exporting <code>fib</code>, <code>mix32</code>, <code>reverse_bytes</code> and <code>memory</code>.</span></li>
-              <li data-step="embed" class="done"><span class="n">2</span><span><b>Embed</b> — the binary is base64-encoded into this page. No server, no download: the artifact travels with the document.</span></li>
-              <li data-step="instantiate"><span class="n">3</span><span><b>Instantiate</b> — <code>WebAssembly.instantiate</code> validates and compiles it in your browser tab, right now.</span></li>
-              <li data-step="call"><span class="n">4</span><span><b>Call + inspect memory</b> — JS writes your text into the module’s memory at offset 1024, calls <code>reverse_bytes</code>, then reads the bytes back. The hex view shows the exact memory before/after.</span></li>
-            </ol>
+        <div class="panel lab-panel reveal">
+        <ol class="steps4" id="wasmSteps">
+          <li data-step="compile" class="done"><span class="n">1</span><b>Compile</b>C source → <code>wasm32-freestanding</code>. 502 bytes exporting <code>fib</code>, <code>mix32</code>, <code>reverse_bytes</code>, <code>memory</code>.</li>
+          <li data-step="embed" class="done"><span class="n">2</span><b>Embed</b>Base64-encoded into this page. No server, no download — the artifact travels with the document.</li>
+          <li data-step="instantiate"><span class="n">3</span><b>Instantiate</b><code>WebAssembly.instantiate</code> validates and compiles it in this tab, right now.</li>
+          <li data-step="call"><span class="n">4</span><b>Call + inspect</b>JS writes your bytes at offset 1024, calls <code>reverse_bytes</code>, then reads memory back.</li>
+        </ol>
+        <div class="lab-grid">
+          <div class="lab-controls">
             <div class="field">
               <label for="fibRange">fib(n) — n from 0 to 90 (u64 result)</label>
               <div class="range-row">
@@ -402,18 +489,29 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
               </div>
             </div>
             <div class="field">
-              <label for="strInput">Bytes to reverse in module memory</label>
+              <label for="strInput">Bytes to reverse in module memory (max 64)</label>
               <input type="text" id="strInput" value="OmniBuild" maxlength="48" autocomplete="off" spellcheck="false">
+              <p class="byte-count" id="byteCount">9 / 64 bytes</p>
             </div>
-            <button class="btn primary" id="wasmRun" type="button">▶ Run in browser</button>
-            <p class="wasm-note" id="wasmStatus">loading module…</p>
+            <div class="run-row">
+              <button class="btn primary" id="wasmRun" type="button" disabled>▶ Run in browser</button>
+              <p class="wasm-status" id="wasmStatus">loading module…</p>
+            </div>
+            <p class="wasm-note">The same inspect + execute cycle OmniBuild runs under wasmtime on the CLI — recorded in the JSON manifest.</p>
+            <p class="wasm-hash" id="wasmHash">sha256 computing…</p>
           </div>
-          <div class="panel reveal" style="background:#0a0a0c;padding:20px">
-            <div class="wasm-out" id="wasmOut" aria-live="polite">$ waiting to run…</div>
-            <div class="hexview" id="hexView" aria-label="Module memory hex dump around offset 1024"><span class="addr">memory @1024</span>  <span style="color:var(--tertiary)">— run to inspect</span></div>
-            <p class="wasm-note">module: fib · mix32 · reverse_bytes · memory — clang → wasm32-freestanding, stripped, embedded base64 in this page. On the CLI, OmniBuild performs the same inspect+execute cycle under wasmtime and records it in the manifest.</p>
+          <div class="lab-outputs">
+            <div class="well">
+              <div class="well-head"><span>Output — live execution</span><span class="exec-time" id="execTime">awaiting run</span></div>
+              <div class="wasm-out" id="wasmOut" aria-live="polite">$ waiting to run…</div>
+            </div>
+            <div class="well">
+              <div class="well-head"><span>Memory @1024 — after reverse_bytes</span><span class="legend"><i aria-hidden="true"></i>changed bytes</span></div>
+              <div class="hexview" id="hexView" aria-label="Module memory hex dump around offset 1024"><span class="addr">— run to inspect</span></div>
+            </div>
           </div>
         </div>
+      </div>
       </section>
 
       <section id="highlights">
@@ -525,12 +623,29 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
           </div>
           <div class="codecard">
             <div class="codebar">
-              <span class="fname" id="codeFname">install.sh</span>
+              <span class="fname" id="codeFname">omnibuild.list — apt source</span>
               <button class="btn copybtn" id="copyBtn" type="button">Copy</button>
             </div>
-            <div class="codeblock"><pre id="installCode" tabindex="0"></pre></div>
+            <div class="codeblock"><pre id="installCode" tabindex="0">echo "deb [trusted=yes] https://mukesh-craft.github.io/omnibuild/ stable main" \
+  | sudo tee /etc/apt/sources.list.d/omnibuild.list
+sudo apt update &amp;&amp; sudo apt install omnibuild
+omnibuild --version</pre></div>
           </div>
-          <p class="sub" style="margin-top:14px">Then verify what you got: <code>omnibuild --version</code> · <code>omnibuild doctor</code> · <code>omnibuild plan --target windows-x86_64</code></p>
+          <div class="codecard verify-card">
+            <div class="codebar"><span class="fname">verify.sh</span><button class="btn copybtn" id="verifyCopy" type="button">Copy</button></div>
+            <div class="codeblock"><pre id="verifyCode" tabindex="0">omnibuild --version
+omnibuild doctor
+omnibuild plan --target windows-x86_64</pre></div>
+          </div>
+          <details class="apt-details">
+            <summary>APT repository index — URLs &amp; signing status</summary>
+            <p>Live on GitHub Pages, currently <strong>unsigned</strong> (hence <code>[trusted=yes]</code>). GPG-signing the repository (<code>InRelease</code>) is on the roadmap; until then, verify downloads against <code>SHA256SUMS</code> on the <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a>.</p>
+            <ul>
+              <li><a href="https://mukesh-craft.github.io/omnibuild/dists/stable/Release">dists/stable/Release</a> — repository metadata</li>
+              <li><a href="https://mukesh-craft.github.io/omnibuild/dists/stable/main/binary-amd64/Packages">dists/stable/main/binary-amd64/Packages</a> — package index</li>
+              <li><code>pool/main/o/omnibuild_0.1.2_amd64.deb</code> — package payload, resolved through the Packages index</li>
+            </ul>
+          </details>
         </div>
       </section>
 
@@ -664,14 +779,31 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
   });
   playBtn.addEventListener("click", function(){
     playing = !playing;
-    playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
+    playBtn.textContent = playing ? "❚❚ Pause" : "▶ Resume";
     playBtn.setAttribute("aria-pressed", playing ? "false" : "true");
     cancelled = !playing;
     timers.forEach(function(t){ clearTimeout(t); });
     timers = [];
     if (playing) select(current, false);
   });
-  if (reduced) { playBtn.textContent = "▶ Play"; select(0, true); }
+  var manifestToggle = document.getElementById("manifestToggle");
+  var manifestView = document.getElementById("manifestView");
+  if (manifestToggle && manifestView) {
+    manifestToggle.addEventListener("click", function(){
+      var showManifest = manifestView.hidden;
+      manifestView.hidden = !showManifest;
+      term.style.display = showManifest ? "none" : "";
+      manifestToggle.setAttribute("aria-pressed", showManifest ? "true" : "false");
+      if (showManifest) {
+        playing = false; cancelled = true;
+        timers.forEach(function(t){ clearTimeout(t); }); timers = [];
+        playBtn.textContent = "\u25b6 Resume"; playBtn.setAttribute("aria-pressed", "true");
+      } else {
+        select(current, true);
+      }
+    });
+  }
+  if (reduced) { playBtn.textContent = "▶ Resume"; select(0, true); }
   else { select(0, false); }
 
   /* ---------- live WASM lab ---------- */
@@ -698,18 +830,18 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
     return ms.toFixed(2) + " ms";
   }
   function hexDump(mem, start, len, changedIdx){
+    if (len === 0) return '<div class="hexrow"><span class="addr">—</span><span class="ascii">empty input</span></div>';
     var out = "";
     for (var rowStart = 0; rowStart < len; rowStart += 16) {
-      var line = '<span class="addr">' + (start + rowStart).toString(16).padStart(8, "0") + '</span>  ';
-      var ascii = "";
+      var bytesHtml = "", ascii = "";
       for (var j = 0; j < 16 && rowStart + j < len; j++) {
         var b = mem[start + rowStart + j];
         var hex = b.toString(16).padStart(2, "0");
         var changed = changedIdx.indexOf(rowStart + j) >= 0;
-        line += changed ? '<span class="chg">' + hex + "</span> " : hex + " ";
+        bytesHtml += changed ? '<span class="byte chg">' + hex + "</span>" : '<span class="byte">' + hex + "</span>";
         ascii += (b >= 32 && b < 127) ? String.fromCharCode(b) : "·";
       }
-      out += line + "  " + ascii.replace(/</g, "&lt;") + "\n";
+      out += '<div class="hexrow"><span class="addr">' + (start + rowStart).toString(16).padStart(8, "0") + '</span><span class="bytes">' + bytesHtml + '</span><span class="ascii">' + ascii.replace(/</g, "&lt;") + "</span></div>";
     }
     return out;
   }
@@ -718,6 +850,7 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
     var n = Math.max(0, Math.min(90, parseInt(fibRange.value, 10) || 0));
     var text = strInput.value || "";
     var bytes = new TextEncoder().encode(text);
+    if (bytes.length > 64) bytes = bytes.subarray(0, 64);
     var mem = new Uint8Array(wasmExports.memory.buffer);
     setStep("call", "on");
     var t0 = performance.now();
@@ -732,25 +865,38 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
     var changed = [];
     for (var i = 0; i < bytes.length; i++) if (afterWrite[i] !== after[i]) changed.push(i);
     var reversed = new TextDecoder().decode(after);
-    hexView.innerHTML = '<span class="addr">memory @1024</span>  <span style="color:var(--tertiary)">after reverse_bytes (green = changed)</span>\n' + hexDump(mem, 1024, bytes.length, changed);
+    hexView.innerHTML = hexDump(mem, 1024, bytes.length, changed);
     wasmOut.innerHTML =
       '<span class="k">$</span> fib(' + n + ') <span class="k">=</span> <span class="v">' + fib + '</span>\n' +
       '<span class="k">$</span> mix32(' + n + ') <span class="k">=</span> <span class="v">0x' + mix + '</span>\n' +
-      '<span class="k">$</span> reverse_bytes("' + text.replace(/</g, "&lt;") + '") <span class="k">=</span> <span class="v">"' + reversed.replace(/</g, "&lt;") + '"</span>\n' +
-      '<span class="t">executed in ' + fmtTime(elapsed) + ' — in your browser, just now.</span>';
+      '<span class="k">$</span> reverse_bytes("' + text.replace(/</g, "&lt;") + '") <span class="k">=</span> <span class="v">"' + reversed.replace(/</g, "&lt;") + '"</span>\n';
+    var execTime = document.getElementById("execTime");
+    if (execTime) execTime.textContent = "executed in " + fmtTime(elapsed);
     setStep("call", "done");
     wasmStatus.textContent = "module loaded · 502 bytes · exports: fib, mix32, reverse_bytes, memory";
   }
   fibRange.addEventListener("input", function(){ fibVal.textContent = fibRange.value; });
+  function updateByteCount(){ var bc = document.getElementById("byteCount"); if (bc) bc.textContent = new TextEncoder().encode(strInput.value || "").length + " / 64 bytes"; }
+  strInput.addEventListener("input", updateByteCount);
+  updateByteCount();
   document.getElementById("wasmRun").addEventListener("click", runWasm);
   strInput.addEventListener("keydown", function(e){ if (e.key === "Enter") runWasm(); });
   try {
+    if (typeof WebAssembly === "undefined") throw new Error("WebAssembly is disabled in this browser");
     var bin = atob(WASM_B64);
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (window.crypto && crypto.subtle) {
+      crypto.subtle.digest("SHA-256", bytes).then(function(buf){
+        var hex2 = Array.prototype.map.call(new Uint8Array(buf), function(b){ return b.toString(16).padStart(2, "0"); }).join("");
+        var hashEl = document.getElementById("wasmHash");
+        if (hashEl) hashEl.textContent = "sha256 " + hex2.slice(0, 16) + "\u2026 \u00b7 " + bytes.length + " bytes inspected";
+      }).catch(function(){});
+    }
     setStep("instantiate", "on");
     WebAssembly.instantiate(bytes, {}).then(async function(result){
       wasmExports = result.instance.exports;
+      document.getElementById("wasmRun").disabled = false;
       markStep("compile", "done"); markStep("embed", "done"); markStep("instantiate", "done");
       wasmStatus.textContent = "module loaded · 502 bytes · exports: fib, mix32, reverse_bytes, memory";
       await delay(350);
@@ -781,6 +927,19 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
       levelText.textContent = d[1];
     });
   });
+  var levelList = document.querySelector(".level-btns");
+  if (levelList) {
+    levelList.addEventListener("keydown", function(e){
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      var idx = Array.prototype.indexOf.call(levelBtns, document.activeElement);
+      if (idx < 0) return;
+      e.preventDefault();
+      var dir = (e.key === "ArrowRight" || e.key === "ArrowDown") ? 1 : -1;
+      var nextBtn = levelBtns[(idx + dir + levelBtns.length) % levelBtns.length];
+      nextBtn.focus();
+      nextBtn.click();
+    });
+  }
 
   /* ---------- target matrix filter ---------- */
   var filterBtns = document.querySelectorAll("[data-filter]");
@@ -825,6 +984,16 @@ footer .row{display:flex;gap:12px 28px;flex-wrap:wrap;align-items:center}
       navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); });
     } else { fallbackCopy(text); done(); }
   });
+  var verifyCopy = document.getElementById("verifyCopy");
+  if (verifyCopy) {
+    verifyCopy.addEventListener("click", function(){
+      var vtext = document.getElementById("verifyCode").textContent;
+      function vdone(){ verifyCopy.textContent = "Copied \u2713"; setTimeout(function(){ verifyCopy.textContent = "Copy"; }, 1800); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(vtext).then(vdone, function(){ fallbackCopy(vtext); vdone(); });
+      } else { fallbackCopy(vtext); vdone(); }
+    });
+  }
   function fallbackCopy(text){
     var ta = document.createElement("textarea");
     ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
