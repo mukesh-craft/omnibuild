@@ -268,7 +268,11 @@ mod android_tests {
         );
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(lib.join("libc.so"), b"stub").unwrap();
-        let found = android_ndk_lib_dir_from_roots(std::slice::from_ref(&base), "aarch64-linux-android", 24);
+        let found = android_ndk_lib_dir_from_roots(
+            std::slice::from_ref(&base),
+            "aarch64-linux-android",
+            24,
+        );
         assert_eq!(found, Some(lib));
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -280,7 +284,11 @@ mod android_tests {
         let lib = base.join("sysroot/usr/lib/arm-linux-androideabi");
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(lib.join("libdl.so"), b"stub").unwrap();
-        let found = android_ndk_lib_dir_from_roots(std::slice::from_ref(&base), "arm-linux-androideabi", 24);
+        let found = android_ndk_lib_dir_from_roots(
+            std::slice::from_ref(&base),
+            "arm-linux-androideabi",
+            24,
+        );
         assert_eq!(found, Some(lib));
         let _ = std::fs::remove_dir_all(&base);
     }
