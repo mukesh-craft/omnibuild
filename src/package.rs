@@ -63,11 +63,11 @@ pub fn run(
     fs::create_dir_all(&packages_dir)
         .with_context(|| format!("cannot create {}", packages_dir.display()))?;
 
-    let tar = toolchain::check_tool("tar", None, Some("pkg install tar"));
+    let tar = toolchain::check_tool("tar", None, Some(&toolchain::install_hint("tar")));
     let Some(tar_path) = tar.path else {
         bail!("tar not found; install tar to create release archives");
     };
-    let zip = toolchain::check_tool("zip", None, Some("pkg install zip"));
+    let zip = toolchain::check_tool("zip", None, Some(&toolchain::install_hint("zip")));
     let timeout = Duration::from_secs(config.build.timeout_secs.max(1));
 
     let mut archives = Vec::new();

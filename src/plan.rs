@@ -89,6 +89,7 @@ pub fn build_plan(
     } else {
         source.join(&primary.root).display().to_string()
     };
+    let needs_pkg_config = project_needs_pkg_config(source, primary);
 
     let planned_targets = targets
         .iter()
@@ -102,7 +103,7 @@ pub fn build_plan(
             rust_triple: spec.rust_triple,
             flint_triple: spec.flint_triple,
             binary_format: spec.binary_format,
-            readiness: target_readiness(spec, &primary.build_system),
+            readiness: target_readiness_for_project(spec, &primary.build_system, needs_pkg_config),
         })
         .collect();
 
@@ -153,6 +154,125 @@ fn build_system_priority(build_system: &str) -> usize {
     }
 }
 
+fn target_env_suffix(triple: &str) -> String {
+    triple.replace(['-', '.'], "_")
+}
+
+/// Crates whose (transitive) native build goes through pkg-config and a
+/// target sysroot — notably the glib/GTK/WebKit stack behind Tauri apps.
+const PKG_CONFIG_CRATES: &[&str] = &[
+    "glib-sys",
+    "gtk-sys",
+    "gtk4-sys",
+    "gdk-sys",
+    "gdk4-sys",
+    "pango-sys",
+    "atk-sys",
+    "soup3-sys",
+    "webkit2gtk-sys",
+    "webkit2gtk4-sys",
+    "javascriptcore-rs",
+    // Safe wrappers re-export the *-sys crates above.
+    "glib",
+    "gtk",
+    "gtk4",
+    "webkit2gtk",
+    "wry",
+    "tauri",
+    "tauri-runtime-wry",
+];
+
+pub fn cargo_manifest_needs_pkg_config(text: &str) -> bool {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('[') {
+            continue;
+        }
+        let key = line
+            .split(['=', '.'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
+        if PKG_CONFIG_CRATES.contains(&key) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn project_needs_pkg_config(source: &Path, primary: &crate::detect::Detection) -> bool {
+    if primary.build_system != "Cargo" {
+        return false;
+    }
+    let mut candidates = Vec::new();
+    if let Some(manifest) = &primary.manifest {
+        candidates.push(source.join(manifest));
+    }
+    if primary.root != "." {
+        candidates.push(source.join(&primary.root).join("Cargo.toml"));
+    }
+    candidates.push(source.join("Cargo.toml"));
+    candidates.iter().any(|path| {
+        std::fs::read_to_string(path)
+            .map(|text| cargo_manifest_needs_pkg_config(&text))
+            .unwrap_or(false)
+    })
+}
+
+/// Probe for a configured cross pkg-config sysroot for `spec`: a
+/// `glib-2.0.pc` reachable via `PKG_CONFIG_PATH`/`PKG_CONFIG_LIBDIR`
+/// (generic or per-target `_<triple>` variants) or under
+/// `PKG_CONFIG_SYSROOT_DIR`. Pure over `env` so tests can drive it.
+fn pkg_config_sysroot_ready(
+    spec: &'static TargetSpec,
+    env: impl Fn(&str) -> Option<String>,
+) -> bool {
+    let suffix = target_env_suffix(spec.rust_triple);
+    let upper = suffix.to_uppercase();
+    let path_vars = [
+        format!("PKG_CONFIG_PATH_{suffix}"),
+        format!("PKG_CONFIG_PATH_{upper}"),
+        "PKG_CONFIG_PATH".to_string(),
+        format!("PKG_CONFIG_LIBDIR_{suffix}"),
+        format!("PKG_CONFIG_LIBDIR_{upper}"),
+        "PKG_CONFIG_LIBDIR".to_string(),
+    ];
+    for var in &path_vars {
+        if let Some(value) = env(var).filter(|value| !value.trim().is_empty()) {
+            for dir in std::env::split_paths(Path::new(&value)) {
+                if dir.join("glib-2.0.pc").is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(sysroot) = env("PKG_CONFIG_SYSROOT_DIR").filter(|value| !value.trim().is_empty()) {
+        let root = Path::new(&sysroot);
+        for triple in [spec.rust_triple, spec.llvm_triple] {
+            for rel in [
+                format!("usr/lib/{triple}/pkgconfig/glib-2.0.pc"),
+                format!("usr/lib/{triple}/pkg-config/glib-2.0.pc"),
+            ] {
+                if root.join(rel).is_file() {
+                    return true;
+                }
+            }
+        }
+        for rel in [
+            "usr/lib/pkgconfig/glib-2.0.pc",
+            "usr/lib64/pkgconfig/glib-2.0.pc",
+            "usr/share/pkgconfig/glib-2.0.pc",
+        ] {
+            if root.join(rel).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn check_any_tool(names: &[&str], hint: &str) -> ToolCheck {
     for name in names {
         let tool = toolchain::check_tool(name, None, Some(hint));
@@ -163,7 +283,15 @@ fn check_any_tool(names: &[&str], hint: &str) -> ToolCheck {
     toolchain::check_tool(names[0], None, Some(hint))
 }
 
-pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
+/// Readiness with project knowledge. `needs_pkg_config` should be true
+/// when the Cargo manifest depends on pkg-config-driven native libraries
+/// (glib/GTK/WebKit via `*-sys` crates); a Linux cross target is then only
+/// READY if a cross pkg-config sysroot is actually configured (issue #5).
+pub fn target_readiness_for_project(
+    spec: &'static TargetSpec,
+    adapter: &str,
+    needs_pkg_config: bool,
+) -> Readiness {
     let host = target::host();
     let cross = host.map(|host| host.id != spec.id).unwrap_or(true);
     let mut tools = Vec::new();
@@ -203,15 +331,17 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                             tool: "rust-src".to_string(),
                             available: rust_src,
                             path: None,
-                            hint: Some(
-                                "pkg install rust-src or rustup component add rust-src".to_string(),
-                            ),
+                            hint: Some("rustup component add rust-src".to_string()),
                         });
                     }
                     let linker = if spec.os == "wasi" {
                         None
                     } else {
-                        Some(toolchain::check_tool("zig", None, Some("pkg install zig")))
+                        Some(toolchain::check_tool(
+                            "zig",
+                            None,
+                            Some(&toolchain::install_hint("zig")),
+                        ))
                     };
                     if let Some(linker) = &linker {
                         tools.push(linker.clone());
@@ -239,6 +369,26 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                         );
                         let ready = signer.available;
                         tools.push(signer);
+                        ready
+                    } else {
+                        true
+                    };
+                    // Issue #5: a project with glib/GTK/WebKit-style native
+                    // deps cannot cross-build for Linux just because std+zig
+                    // exist — pkg-config needs a target sysroot. Pure-Rust
+                    // projects (needs_pkg_config == false) are unaffected.
+                    let pkg_config_ready = if needs_pkg_config && spec.os == "linux" {
+                        let ready = pkg_config_sysroot_ready(spec, |name| std::env::var(name).ok());
+                        tools.push(ToolCheck {
+                            tool: format!("pkgconfig-sysroot:{}", spec.rust_triple),
+                            available: ready,
+                            path: None,
+                            hint: Some(format!(
+                                "install the target sysroot libraries pkg-config needs (glib-2.0/GTK/WebKit .pc files for {}) and set PKG_CONFIG_SYSROOT_DIR or PKG_CONFIG_PATH_{}",
+                                spec.rust_triple,
+                                target_env_suffix(spec.rust_triple)
+                            )),
+                        });
                         ready
                     } else {
                         true
@@ -279,14 +429,26 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                                     .to_string(),
                             ),
                         )
+                    } else if !pkg_config_ready {
+                        (
+                            ReadinessStatus::Blocked,
+                            Some(format!(
+                                "project has native pkg-config dependencies (e.g. glib/GTK/WebKit via *-sys crates) but no cross pkg-config sysroot for `{}` was found; install the target sysroot packages or set PKG_CONFIG_SYSROOT_DIR / PKG_CONFIG_PATH_{} to a directory containing glib-2.0.pc",
+                                spec.rust_triple,
+                                target_env_suffix(spec.rust_triple)
+                            )),
+                        )
                     } else if spec.os == "macos" {
                         (
                             ReadinessStatus::Ready,
                             Some("builds and ad-hoc signs a Mach-O artifact for macOS".to_string()),
                         )
                     } else if spec.os == "wasi" {
-                        let wasmtime =
-                            toolchain::check_tool("wasmtime", None, Some("pkg install wasmtime"));
+                        let wasmtime = toolchain::check_tool(
+                            "wasmtime",
+                            None,
+                            Some(&toolchain::install_hint("wasmtime")),
+                        );
                         let available = wasmtime.available;
                         tools.push(wasmtime);
                         (
@@ -328,7 +490,8 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                 } else if !cross {
                     (ReadinessStatus::Ready, None)
                 } else {
-                    let zig = toolchain::check_tool("zig", None, Some("pkg install zig"));
+                    let zig =
+                        toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
                     tools.push(zig.clone());
                     let runtime_ready = flintc
                         .path
@@ -358,7 +521,7 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                             let wasmtime = toolchain::check_tool(
                                 "wasmtime",
                                 None,
-                                Some("pkg install wasmtime"),
+                                Some(&toolchain::install_hint("wasmtime")),
                             );
                             let available = wasmtime.available;
                             tools.push(wasmtime);
@@ -449,7 +612,8 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                 }
             }
             "CMake" => {
-                let cmake = toolchain::check_tool("cmake", None, Some("pkg install cmake"));
+                let cmake =
+                    toolchain::check_tool("cmake", None, Some(&toolchain::install_hint("cmake")));
                 tools.push(cmake.clone());
                 if !cmake.available {
                     (
@@ -468,7 +632,8 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                         )
                     }
                 } else {
-                    let zig = toolchain::check_tool("zig", None, Some("pkg install zig"));
+                    let zig =
+                        toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
                     tools.push(zig.clone());
                     if !zig.available {
                         (
@@ -481,8 +646,11 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                     } else if matches!(spec.os, "linux" | "windows") {
                         (ReadinessStatus::Ready, None)
                     } else if spec.os == "wasi" {
-                        let wasmtime =
-                            toolchain::check_tool("wasmtime", None, Some("pkg install wasmtime"));
+                        let wasmtime = toolchain::check_tool(
+                            "wasmtime",
+                            None,
+                            Some(&toolchain::install_hint("wasmtime")),
+                        );
                         let available = wasmtime.available;
                         tools.push(wasmtime);
                         (
@@ -505,7 +673,7 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
                 }
             }
             "Go" => {
-                let go = toolchain::check_tool("go", None, Some("pkg install golang"));
+                let go = toolchain::check_tool("go", None, Some(&toolchain::install_hint("go")));
                 tools.push(go.clone());
                 if !go.available {
                     (
@@ -590,7 +758,7 @@ pub fn target_readiness(spec: &'static TargetSpec, adapter: &str) -> Readiness {
         tools.push(toolchain::check_tool(
             "qemu-x86_64",
             None,
-            Some("pkg install qemu-user-x86-64"),
+            Some(&toolchain::install_hint("qemu-x86_64")),
         ));
     }
 
@@ -704,6 +872,76 @@ mod tests {
                 );
             }
             ref other => panic!("unexpected macOS readiness: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cargo_manifest_scan_detects_pkg_config_deps() {
+        assert!(cargo_manifest_needs_pkg_config(
+            "[dependencies]\nglib-sys = \"0.18\"\n"
+        ));
+        assert!(cargo_manifest_needs_pkg_config(
+            "[dependencies]\ntauri = { version = \"2\", features = [\"wry\"] }\n"
+        ));
+        assert!(!cargo_manifest_needs_pkg_config(
+            "[package]\nname = \"demo\"\n[dependencies]\nserde = \"1\"\n"
+        ));
+    }
+
+    #[test]
+    fn pkg_config_probe_uses_sysroot_and_per_target_path() {
+        let linux = target::by_id("linux-x86_64").unwrap();
+        let none = |_: &str| None;
+        assert!(!pkg_config_sysroot_ready(linux, none));
+
+        let root = tempdir("pkgconfig-probe");
+        let pc_dir = root.join("usr/lib/x86_64-unknown-linux-gnu/pkgconfig");
+        fs::create_dir_all(&pc_dir).unwrap();
+        fs::write(pc_dir.join("glib-2.0.pc"), "Name: glib-2.0\n").unwrap();
+        let sysroot = root.to_string_lossy().to_string();
+        let via_sysroot = |name: &str| match name {
+            "PKG_CONFIG_SYSROOT_DIR" => Some(sysroot.clone()),
+            _ => None,
+        };
+        assert!(pkg_config_sysroot_ready(linux, via_sysroot));
+
+        let pc_path = pc_dir.to_string_lossy().to_string();
+        let via_env = |name: &str| match name {
+            "PKG_CONFIG_PATH_x86_64_unknown_linux_gnu" => Some(pc_path.clone()),
+            _ => None,
+        };
+        assert!(pkg_config_sysroot_ready(linux, via_env));
+    }
+
+    #[test]
+    fn linux_cross_with_pkg_config_deps_is_not_falsely_ready() {
+        let Some(host) = target::host() else { return };
+        if host.id == "linux-x86_64" {
+            return;
+        }
+        let root = tempdir("plan-pkgconfig");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\nglib-sys = \"0.18\"\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let report = detect::detect(&root, 4).unwrap();
+        let config = Config::default();
+        let linux = target::by_id("linux-x86_64").unwrap();
+        let plan = build_plan(&root, &config, &report, &[linux]).unwrap();
+        let readiness = &plan.targets[0].readiness;
+        match readiness.status {
+            ReadinessStatus::Blocked => {
+                let reason = readiness.reason.as_deref().unwrap_or_default();
+                assert!(reason.contains("pkg-config"), "reason: {reason}");
+            }
+            ReadinessStatus::Ready => {
+                // Only acceptable when a sysroot really is configured.
+                assert!(pkg_config_sysroot_ready(linux, |name| std::env::var(name).ok()));
+            }
+            ref other => panic!("unexpected linux readiness: {other:?}"),
         }
     }
 }

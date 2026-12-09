@@ -42,6 +42,34 @@ fn available(tool: &str, path: PathBuf) -> ToolCheck {
     }
 }
 
+/// Host-appropriate install hint for a tool, e.g. `brew install zig` on
+/// macOS, `pkg install zig` on Termux/Android, and a package-manager
+/// suggestion elsewhere. This replaces the old hard-coded Termux wording
+/// that leaked into macOS/Linux output (issue #5).
+pub fn install_hint(tool: &str) -> String {
+    match std::env::consts::OS {
+        "macos" => format!("brew install {}", brew_package(tool)),
+        "android" => format!("pkg install {}", termux_package(tool)),
+        "windows" => format!("install {tool} with winget: winget search {tool}"),
+        _ => format!("install {tool} with your distro package manager"),
+    }
+}
+
+fn brew_package(tool: &str) -> &str {
+    match tool {
+        "qemu-x86_64" => "qemu",
+        other => other,
+    }
+}
+
+fn termux_package(tool: &str) -> &str {
+    match tool {
+        "go" => "golang",
+        "qemu-x86_64" => "qemu-user-x86-64",
+        other => other,
+    }
+}
+
 pub fn rust_sysroot() -> Option<String> {
     let output = Command::new("rustc")
         .args(["--print", "sysroot"])
@@ -92,4 +120,26 @@ pub fn version_of(program: &str, args: &[&str]) -> Option<String> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_hint_matches_host_os() {
+        let hint = install_hint("zig");
+        match std::env::consts::OS {
+            "macos" => assert_eq!(hint, "brew install zig"),
+            "android" => assert_eq!(hint, "pkg install zig"),
+            "windows" => assert!(hint.contains("winget"), "{hint}"),
+            _ => assert!(hint.contains("package manager"), "{hint}"),
+        }
+        let qemu = install_hint("qemu-x86_64");
+        match std::env::consts::OS {
+            "macos" => assert_eq!(qemu, "brew install qemu"),
+            "android" => assert_eq!(qemu, "pkg install qemu-user-x86-64"),
+            _ => {}
+        }
+    }
 }

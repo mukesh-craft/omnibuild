@@ -99,6 +99,19 @@ impl Adapter for CargoAdapter {
                 );
             }
         }
+        // Issue #3: export per-target CC/CXX/AR (zig cc/c++/ar wrappers) so
+        // cc-rs C dependencies cross-compile instead of looking for a
+        // host-prefixed mingw gcc that does not exist. For WASI, zig is
+        // optional (pure-Rust WASI builds must not regress).
+        if cross && let Some(tools) = write_cargo_cross_tools(context, !wasi)? {
+            for (tool, path) in [("CC", &tools.cc), ("CXX", &tools.cxx), ("AR", &tools.ar)] {
+                for name in cc_env_names(context.target.rust_triple, tool) {
+                    if std::env::var_os(&name).is_none() {
+                        spec.env(name, path.clone());
+                    }
+                }
+            }
+        }
         if context.target.os == "windows"
             && let Some(path) = write_windows_binutils(context)?
         {
@@ -199,7 +212,7 @@ impl Adapter for CMakeAdapter {
 
     fn build(&self, context: &BuildContext<'_>) -> Result<BuildResult> {
         let cross = context.target.id != target::host_id();
-        let cmake = toolchain::check_tool("cmake", None, Some("pkg install cmake"));
+        let cmake = toolchain::check_tool("cmake", None, Some(&toolchain::install_hint("cmake")));
         let Some(cmake_path) = cmake.path else {
             bail!("cmake not found; install it to use the CMake adapter");
         };
@@ -233,7 +246,7 @@ impl Adapter for CMakeAdapter {
                     context.target.os
                 );
             }
-            let zig = toolchain::check_tool("zig", None, Some("pkg install zig"));
+            let zig = toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
             let Some(zig_path) = zig.path else {
                 bail!("zig not found; cross C/C++ requires zig");
             };
@@ -541,7 +554,7 @@ fn build_flint_cross(context: &BuildContext<'_>) -> Result<BuildResult> {
     let Some(flintc_path) = flintc.path else {
         bail!("flintc not found; set FLINTC or add flintc to PATH");
     };
-    let zig = toolchain::check_tool("zig", None, Some("pkg install zig"));
+    let zig = toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
     let Some(zig_path) = zig.path else {
         bail!("zig not found; Flint cross-link needs zig");
     };
@@ -1031,7 +1044,7 @@ fn build_flint_wasi(context: &BuildContext<'_>) -> Result<BuildResult> {
     let Some(flintc_path) = flintc.path else {
         bail!("flintc not found; set FLINTC or add flintc to PATH");
     };
-    let zig = toolchain::check_tool("zig", None, Some("pkg install zig"));
+    let zig = toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
     let Some(zig_path) = zig.path else {
         bail!("zig not found; Flint WASI needs zig");
     };
@@ -1292,11 +1305,14 @@ fn cargo_linker_env(triple: &str) -> String {
     )
 }
 
+fn zig_program_for_cross() -> Result<String> {
+    let zig = toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
+    zig.path
+        .ok_or_else(|| anyhow!("zig not found; install zig for Rust cross-linking"))
+}
+
 fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
-    let zig = toolchain::check_tool("zig", None, Some("pkg install zig"));
-    let Some(program) = zig.path else {
-        bail!("zig not found; install zig for Rust cross-linking");
-    };
+    let program = zig_program_for_cross()?;
 
     let filters = match context.target.os {
         "windows" => {
@@ -1321,6 +1337,81 @@ fn write_cross_linker(context: &BuildContext<'_>) -> Result<String> {
     let link = fs::canonicalize(&link)
         .with_context(|| format!("cannot resolve linker wrapper {}", link.display()))?;
     Ok(link.display().to_string())
+}
+
+struct CrossTools {
+    cc: String,
+    cxx: String,
+    ar: String,
+}
+
+fn target_env_suffix(triple: &str) -> String {
+    triple.replace(['-', '.'], "_")
+}
+
+/// Env vars cc-rs checks for a tool for `triple`: the canonical
+/// `<TOOL>_<triple with underscores>` (lowercase, as cc-rs builds it),
+/// an uppercase variant, and the `TARGET_<TOOL>` fallback.
+fn cc_env_names(triple: &str, tool: &str) -> Vec<String> {
+    let suffix = target_env_suffix(triple);
+    vec![
+        format!("{tool}_{suffix}"),
+        format!("{tool}_{}", suffix.to_uppercase()),
+        format!("TARGET_{tool}"),
+    ]
+}
+
+/// zig cc/c++ wrapper body. cc-rs passes the *rustc* triple back as
+/// `--target=<rust_triple>` / `-target <rust_triple>` (and `-arch <arch>`
+/// on macOS), which zig rejects or which conflicts with the wrapper's
+/// own `-target <zig_triple>`; drop those arguments (and their values).
+fn cross_cc_wrapper_script(zig: &str, lang: &str, zig_triple: &str) -> String {
+    let mut body = String::from(
+        "#!/bin/sh\nn=$#\ni=0\nwhile [ \"$i\" -lt \"$n\" ]; do\n  arg=$1\n  shift\n  case \"$arg\" in\n    -target|--target|-arch) if [ \"$#\" -gt 0 ]; then shift; i=$((i+1)); fi ;;\n    -target=*|--target=*|-arch=*) ;;\n    *) set -- \"$@\" \"$arg\" ;;\n  esac\n  i=$((i+1))\ndone\nexec ",
+    );
+    for token in [zig, lang, "-target", zig_triple] {
+        body.push_str(&shell_quote(token));
+        body.push(' ');
+    }
+    body.push_str("\"$@\"\n");
+    body
+}
+
+fn write_cargo_cross_tools(
+    context: &BuildContext<'_>,
+    require_zig: bool,
+) -> Result<Option<CrossTools>> {
+    let zig = toolchain::check_tool("zig", None, Some(&toolchain::install_hint("zig")));
+    let Some(program) = zig.path else {
+        return if require_zig {
+            Err(anyhow!("zig not found; install zig for Rust cross-linking"))
+        } else {
+            Ok(None)
+        };
+    };
+    let mut wrappers = Vec::new();
+    for (file, lang) in [("cargo-cc.sh", "cc"), ("cargo-c++.sh", "c++")] {
+        let path = context.work_dir.join(file);
+        let script = cross_cc_wrapper_script(&program, lang, context.target.zig_triple);
+        fs::write(&path, script)
+            .with_context(|| format!("cannot write C cross wrapper {}", path.display()))?;
+        make_executable(&path)?;
+        wrappers.push(path);
+    }
+    let ar_path = context.work_dir.join("cargo-ar.sh");
+    write_wrapper(&ar_path, &program, &["ar"])?;
+    wrappers.push(ar_path);
+    let mut resolved = Vec::new();
+    for path in wrappers {
+        let canonical = fs::canonicalize(&path)
+            .with_context(|| format!("cannot resolve cross wrapper {}", path.display()))?;
+        resolved.push(canonical.display().to_string());
+    }
+    Ok(Some(CrossTools {
+        cc: resolved[0].clone(),
+        cxx: resolved[1].clone(),
+        ar: resolved[2].clone(),
+    }))
 }
 
 fn sign_macos_artifact(context: &BuildContext<'_>, artifact: &Path) -> Result<CommandOutput> {
@@ -1502,5 +1593,91 @@ mod tests {
             macos,
         );
         assert!(rewritten.contains("section \"__TEXT,__const\""));
+    }
+
+    #[test]
+    fn cc_env_names_cover_cc_rs_lookup_forms() {
+        let names = cc_env_names("x86_64-pc-windows-gnu", "CC");
+        assert!(
+            names.contains(&"CC_x86_64_pc_windows_gnu".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"CC_X86_64_PC_WINDOWS_GNU".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&"TARGET_CC".to_string()), "{names:?}");
+        assert_eq!(
+            target_env_suffix("aarch64-apple-darwin"),
+            "aarch64_apple_darwin"
+        );
+    }
+
+    #[test]
+    fn cross_cc_wrapper_script_filters_rustc_target_args() {
+        let script = cross_cc_wrapper_script("/opt/zig", "cc", "x86_64-windows-gnu");
+        assert!(script.contains("-target|--target|-arch"), "{script}");
+        assert!(script.contains("-target=*|--target=*"), "{script}");
+        assert!(
+            script.contains("'/opt/zig' 'cc' '-target' 'x86_64-windows-gnu'"),
+            "{script}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cross_cc_wrapper_drops_target_and_arch_args() {
+        // Fake `zig` echoes its argv; the wrapper must drop rustc-triple
+        // --target/-target values and -arch, keep everything else.
+        let base = std::env::temp_dir().join(format!("omnibuild-cc-wrap-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let fake_zig = base.join("zig");
+        fs::write(&fake_zig, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        make_executable(&fake_zig).unwrap();
+        let wrapper = base.join("cargo-cc.sh");
+        fs::write(
+            &wrapper,
+            cross_cc_wrapper_script(&fake_zig.display().to_string(), "c++", "aarch64-macos"),
+        )
+        .unwrap();
+        make_executable(&wrapper).unwrap();
+
+        let output = std::process::Command::new(&wrapper)
+            .args([
+                "--target=x86_64-pc-windows-gnu",
+                "-target",
+                "x86_64-apple-darwin",
+                "-arch",
+                "arm64",
+                "-c",
+                "main.c",
+                "-o",
+                "main.o",
+                "arg with space",
+            ])
+            .output()
+            .expect("run wrapper");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let got: Vec<&str> = stdout.lines().collect();
+        assert_eq!(
+            got,
+            vec![
+                "c++",
+                "-target",
+                "aarch64-macos",
+                "-c",
+                "main.c",
+                "-o",
+                "main.o",
+                "arg with space"
+            ]
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

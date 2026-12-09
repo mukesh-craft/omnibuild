@@ -91,6 +91,7 @@ pub fn run(
     let generated_at = manifest::now_unix();
     let timeout = Duration::from_secs(config.build.timeout_secs.max(1));
     let adapter = adapter::for_build_system(&primary.build_system);
+    let needs_pkg_config = plan::project_needs_pkg_config(source, primary);
     let cache_store = Cache::new(source, config);
     let cache_root = cache_store.enabled(config).then(|| cache_store.root());
 
@@ -98,7 +99,8 @@ pub fn run(
     let mut release_targets = Vec::new();
 
     for spec in targets {
-        let readiness = plan::target_readiness(spec, &primary.build_system);
+        let readiness =
+            plan::target_readiness_for_project(spec, &primary.build_system, needs_pkg_config);
         if readiness.status != ReadinessStatus::Ready {
             results.push(skipped_result(
                 spec,

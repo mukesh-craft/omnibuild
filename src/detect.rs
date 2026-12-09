@@ -18,6 +18,7 @@ const SKIP_DIRS: &[&str] = &[
     "build",
     ".cache",
     ".cargo",
+    ".omnibuild-cache",
     ".gradle",
     ".idea",
     ".vscode",
@@ -49,11 +50,22 @@ pub fn detect(source: &Path, max_depth: usize) -> Result<DetectionReport> {
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut flint_dirs: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
 
+    // Respect .gitignore (issue #5): staged runtimes/build output under a
+    // gitignored directory must not be reported as projects.
+    let ignore_rules = load_ignore_rules(&source, max_depth);
     let walker = WalkDir::new(&source)
         .max_depth(max_depth)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| !is_skipped(entry));
+        .filter_entry(|entry| {
+            !is_skipped(entry)
+                && !is_gitignored(
+                    &source,
+                    entry.path(),
+                    entry.file_type().is_dir(),
+                    &ignore_rules,
+                )
+        });
 
     for entry in walker {
         let entry = match entry {
@@ -61,6 +73,9 @@ pub fn detect(source: &Path, max_depth: usize) -> Result<DetectionReport> {
             Err(_) => continue,
         };
         if !entry.file_type().is_file() {
+            continue;
+        }
+        if is_gitignored(&source, entry.path(), false, &ignore_rules) {
             continue;
         }
 
@@ -224,6 +239,168 @@ pub fn detect(source: &Path, max_depth: usize) -> Result<DetectionReport> {
         project_count: found.len(),
         projects: found,
     })
+}
+
+#[derive(Debug, Clone)]
+struct IgnoreRule {
+    /// Directory (relative to the scan root, "" for root) holding the
+    /// `.gitignore` this rule came from.
+    base: String,
+    pattern: String,
+    negated: bool,
+    dir_only: bool,
+    anchored: bool,
+}
+
+/// Collect `.gitignore` rules from the scan root and nested directories,
+/// shallow files first so deeper files win (last match wins, as in git).
+/// Supports the common subset: comments, `!` negation, trailing `/`
+/// (directories only), leading `/` or embedded `/` (anchored), `*`, `?`
+/// and `**` segment globs. Escaped `\#`/`\!` and character classes are
+/// not supported.
+fn load_ignore_rules(source: &Path, max_depth: usize) -> Vec<IgnoreRule> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in WalkDir::new(source)
+        .max_depth(max_depth)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| !is_skipped(entry))
+    {
+        let Ok(entry) = entry else { continue };
+        if entry.file_type().is_file() && entry.file_name().to_string_lossy() == ".gitignore" {
+            files.push(entry.into_path());
+        }
+    }
+    files.sort_by_key(|path| {
+        path.strip_prefix(source)
+            .map(|rel| rel.components().count())
+            .unwrap_or(usize::MAX)
+    });
+
+    let mut rules = Vec::new();
+    for file in files {
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let parent = file.parent().unwrap_or(source);
+        let base = match rel_dir(source, parent).as_str() {
+            "." => String::new(),
+            other => other.to_string(),
+        };
+        for line in text.lines() {
+            if let Some(rule) = parse_ignore_line(&base, line) {
+                rules.push(rule);
+            }
+        }
+    }
+    rules
+}
+
+fn parse_ignore_line(base: &str, raw: &str) -> Option<IgnoreRule> {
+    let line = raw.trim_end().trim_end_matches('\r');
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let (negated, rest) = match line.strip_prefix('!') {
+        Some(stripped) => (true, stripped),
+        None => (false, line),
+    };
+    let dir_only = rest.ends_with('/');
+    let mut pattern = rest.trim_end_matches('/');
+    let anchored = pattern.starts_with('/') || pattern.contains('/');
+    pattern = pattern.trim_start_matches('/');
+    if pattern.is_empty() {
+        return None;
+    }
+    Some(IgnoreRule {
+        base: base.to_string(),
+        pattern: pattern.to_string(),
+        negated,
+        dir_only,
+        anchored,
+    })
+}
+
+fn is_gitignored(source: &Path, path: &Path, is_dir: bool, rules: &[IgnoreRule]) -> bool {
+    let rel = rel(source, path);
+    if rel.is_empty() || rel == "." {
+        return false;
+    }
+    let mut ignored = false;
+    for rule in rules {
+        let rel_to_base = if rule.base.is_empty() {
+            rel.clone()
+        } else if let Some(rest) = rel.strip_prefix(&format!("{}/", rule.base)) {
+            rest.to_string()
+        } else {
+            continue;
+        };
+        if rule_matches(rule, &rel_to_base, is_dir) {
+            ignored = !rule.negated;
+        }
+    }
+    ignored
+}
+
+/// A rule matches if it matches the path itself or any parent directory
+/// of it (ignoring a directory ignores everything under it).
+fn rule_matches(rule: &IgnoreRule, rel_to_base: &str, is_dir: bool) -> bool {
+    let segments: Vec<&str> = rel_to_base.split('/').collect();
+    for end in 1..=segments.len() {
+        let prefix_is_dir = end < segments.len() || is_dir;
+        if rule.dir_only && !prefix_is_dir {
+            continue;
+        }
+        let prefix = &segments[..end];
+        let matched = if rule.anchored {
+            match_segments(&rule.pattern, prefix)
+        } else {
+            prefix
+                .iter()
+                .any(|segment| glob_segment(&rule.pattern, segment))
+        };
+        if matched {
+            return true;
+        }
+    }
+    false
+}
+
+fn match_segments(pattern: &str, path: &[&str]) -> bool {
+    let pat: Vec<&str> = pattern.split('/').collect();
+    match_segments_inner(&pat, path)
+}
+
+fn match_segments_inner(pat: &[&str], path: &[&str]) -> bool {
+    if pat.is_empty() {
+        return path.is_empty();
+    }
+    if pat[0] == "**" {
+        // `**` matches zero or more path segments.
+        return (0..=path.len()).any(|skip| match_segments_inner(&pat[1..], &path[skip..]));
+    }
+    if path.is_empty() {
+        return false;
+    }
+    glob_segment(pat[0], path[0]) && match_segments_inner(&pat[1..], &path[1..])
+}
+
+/// Wildcard match within one path segment: `*` (any run) and `?` (one char).
+fn glob_segment(pattern: &str, text: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+    glob_chars(&pat, &txt)
+}
+
+fn glob_chars(pat: &[char], txt: &[char]) -> bool {
+    if pat.is_empty() {
+        return txt.is_empty();
+    }
+    match pat[0] {
+        '*' => (0..=txt.len()).any(|skip| glob_chars(&pat[1..], &txt[skip..])),
+        '?' => !txt.is_empty() && glob_chars(&pat[1..], &txt[1..]),
+        ch => !txt.is_empty() && txt[0] == ch && glob_chars(&pat[1..], &txt[1..]),
+    }
 }
 
 fn is_skipped(entry: &DirEntry) -> bool {
@@ -446,6 +623,56 @@ mod tests {
         assert_eq!(report.project_count, 2);
         assert_eq!(report.projects[0].root, ".");
         assert_eq!(report.projects[1].root, "sub");
+    }
+
+    #[test]
+    fn ignores_gitignored_staged_runtime() {
+        // Issue #5: a staged runtime's package.json under a gitignored
+        // directory was detected as a JavaScript project.
+        let root = tempdir("detect-gitignored");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(root.join(".gitignore"), "src-tauri/hermes/\n").unwrap();
+        let staged = root.join("src-tauri/hermes");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(
+            staged.join("package.json"),
+            "{\"name\": \"staged-runtime\"}\n",
+        )
+        .unwrap();
+
+        let report = detect(&root, 4).unwrap();
+        assert_eq!(report.project_count, 1);
+        assert_eq!(report.projects[0].build_system, "Cargo");
+    }
+
+    #[test]
+    fn gitignored_dir_without_slash_matches_at_any_depth() {
+        let root = tempdir("detect-gitignored-depth");
+        fs::write(root.join(".gitignore"), "hermes/\n").unwrap();
+        let staged = root.join("a/b/hermes");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("package.json"), "{\"name\": \"x\"}\n").unwrap();
+
+        let report = detect(&root, 4).unwrap();
+        assert_eq!(report.project_count, 0);
+    }
+
+    #[test]
+    fn gitignore_negation_reincludes_file() {
+        let root = tempdir("detect-gitignore-negation");
+        fs::write(root.join(".gitignore"), "*.json\n!keep/package.json\n").unwrap();
+        let keep = root.join("keep");
+        fs::create_dir_all(&keep).unwrap();
+        fs::write(keep.join("package.json"), "{\"name\": \"kept\"}\n").unwrap();
+
+        let report = detect(&root, 4).unwrap();
+        assert_eq!(report.project_count, 1);
+        assert_eq!(report.projects[0].name, "kept");
     }
 
     #[test]

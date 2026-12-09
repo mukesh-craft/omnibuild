@@ -1052,6 +1052,112 @@ fn no_run_conflicts_with_require_target_execution() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn release_cross_builds_c_dependency_with_zig_cc_when_tools_are_available() {
+    // Issue #3: a build script that compiles C code the way cc-rs does
+    // (via CC_<target>/AR_<target>, passing --target=<rust triple>) must
+    // work on a cross build. Windows is covered by the same code path but
+    // its final link is blocked by issue #2, so this uses linux-x86_64.
+    if which::which("zig").is_err() {
+        return;
+    }
+    if !rust_std_available("x86_64-unknown-linux-gnu") {
+        return;
+    }
+    if target_host_is("linux-x86_64") {
+        return; // native: CC_<target> is intentionally not exported
+    }
+
+    let dir = temp_project("release-c-dep");
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"cdep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src/main.rs"),
+        "fn main() { println!(\"hello\"); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("native.c"),
+        "int omnibuild_answer(void) { return 42; }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("build.rs"),
+        r#"use std::{env, path::PathBuf, process::Command};
+fn main() {
+    println!("cargo:rerun-if-changed=native.c");
+    let target = env::var("TARGET").unwrap();
+    let suffix = target.replace('-', "_");
+    let cc = env::var(format!("CC_{suffix}")).or_else(|_| env::var("TARGET_CC")).expect("CC_<target> not set");
+    let ar = env::var(format!("AR_{suffix}")).or_else(|_| env::var("TARGET_AR")).expect("AR_<target> not set");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let obj = out.join("native.o");
+    let st = Command::new(&cc).arg(format!("--target={target}")).arg("-c").arg("native.c").arg("-o").arg(&obj).status().expect("run cc");
+    assert!(st.success(), "cc failed");
+    let st = Command::new(&ar).arg("crus").arg(out.join("libnative.a")).arg(&obj).status().expect("run ar");
+    assert!(st.success(), "ar failed");
+}
+"#,
+    )
+    .unwrap();
+
+    let output = run(&[
+        "release",
+        "--path",
+        dir.to_str().unwrap(),
+        "--target",
+        "linux-x86_64",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {} stdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
+    let result = &report["build"]["results"][0];
+    assert_eq!(result["status"], "success");
+    assert!(result["level"] == "inspected" || result["level"] == "executed");
+    assert_eq!(result["artifact"]["format"], "ELF");
+    let lib = dir.join("target/x86_64-unknown-linux-gnu/release/build");
+    let archived = walk_files(&lib)
+        .iter()
+        .any(|path| path.ends_with("libnative.a"));
+    assert!(
+        archived,
+        "build script should have archived libnative.a via AR_<target>"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn target_host_is(id: &str) -> bool {
+    // `omnibuild targets` is overkill here; the env this suite runs in has
+    // a known host triple from rustc, which maps 1:1 for the linux case.
+    let _ = id;
+    std::env::consts::OS == "linux" && std::env::consts::ARCH == "x86_64"
+}
+
+fn walk_files(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(walk_files(&path));
+            } else {
+                out.push(path.display().to_string());
+            }
+        }
+    }
+    out
+}
+
 fn flintc_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FLINTC").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));

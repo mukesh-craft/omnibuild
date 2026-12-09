@@ -13,40 +13,46 @@ pub struct DoctorReport {
 
 pub fn run() -> DoctorReport {
     let host = target::host();
-    let checks: &[(&str, Option<&str>, Option<&str>)] = &[
+    // Hints are host-appropriate: `brew install zig` on macOS, `pkg install
+    // zig` on Termux, package-manager wording elsewhere (issue #5).
+    let checks: Vec<(&str, Option<&str>, Option<String>)> = vec![
         ("rustc", None, None),
         ("cargo", None, None),
         ("clang", None, None),
         ("clang++", None, None),
-        ("cmake", None, Some("pkg install cmake")),
-        ("ninja", None, Some("pkg install ninja")),
+        ("cmake", None, Some(toolchain::install_hint("cmake"))),
+        ("ninja", None, Some(toolchain::install_hint("ninja"))),
         ("make", None, None),
-        ("zig", None, Some("pkg install zig")),
+        ("zig", None, Some(toolchain::install_hint("zig"))),
         (
             "flintc",
             Some("FLINTC"),
-            Some("set FLINTC or add flintc to PATH"),
+            Some("set FLINTC or add flintc to PATH".to_string()),
         ),
-        ("qemu-x86_64", None, Some("pkg install qemu-user-x86-64")),
-        ("wasmtime", None, Some("pkg install wasmtime")),
+        (
+            "qemu-x86_64",
+            None,
+            Some(toolchain::install_hint("qemu-x86_64")),
+        ),
+        ("wasmtime", None, Some(toolchain::install_hint("wasmtime"))),
         (
             "rcodesign",
             None,
-            Some("cargo install apple-codesign --locked"),
+            Some("cargo install apple-codesign --locked".to_string()),
         ),
         ("codesign", None, None),
-        ("tar", None, Some("pkg install tar")),
-        ("zip", None, Some("pkg install zip")),
+        ("tar", None, Some(toolchain::install_hint("tar"))),
+        ("zip", None, Some(toolchain::install_hint("zip"))),
         ("ld.lld", None, None),
         ("wasm-ld", None, None),
-        ("go", None, Some("pkg install golang")),
+        ("go", None, Some(toolchain::install_hint("go"))),
         ("node", None, None),
         ("git", None, None),
     ];
 
     let tools: Vec<toolchain::ToolCheck> = checks
         .iter()
-        .map(|(tool, env_var, hint)| toolchain::check_tool(tool, *env_var, *hint))
+        .map(|(tool, env_var, hint)| toolchain::check_tool(tool, *env_var, hint.as_deref()))
         .collect();
 
     let mut notes = Vec::new();
@@ -65,7 +71,8 @@ pub fn run() -> DoctorReport {
         notes.push("rustc --print sysroot failed; Rust target checks are unavailable".to_string());
     }
     let has_tool = |name: &str| tools.iter().any(|tool| tool.tool == name && tool.available);
-    if has_tool("zig") && has_tool("qemu-x86_64") {
+    let is_termux = host.map(|host| host.os == "android").unwrap_or(false);
+    if is_termux && has_tool("zig") && has_tool("qemu-x86_64") {
         notes.push(
             "Zig glibc dynamic binaries do not run under Termux qemu-x86_64; use \
              `linux-x86_64-musl` for executed cross-target verification"
