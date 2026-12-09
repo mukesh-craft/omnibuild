@@ -245,8 +245,16 @@ pub fn android_ndk_clang(spec: &TargetSpec, cxx: bool) -> Option<PathBuf> {
         let Ok(entries) = std::fs::read_dir(&prebuilt) else {
             continue;
         };
+        // On Windows the extensionless per-API clang is a shell script
+        // (rustc cannot spawn it: os error 193); the .cmd wrapper is the
+        // real entry point there. Prefer it on Windows hosts.
+        let suffixes: &[&str] = if cfg!(windows) {
+            &[".cmd", ".exe", ""]
+        } else {
+            &["", ".exe"]
+        };
         for entry in entries.flatten() {
-            for suffix in ["", ".cmd", ".exe"] {
+            for suffix in suffixes {
                 let candidate = entry.path().join("bin").join(format!("{binary}{suffix}"));
                 if candidate.is_file() {
                     return Some(candidate);
@@ -320,9 +328,19 @@ pub fn find_llvm_mingw(arch: &str) -> Option<LlvmMingw> {
     let clang_name = format!("{prefix}-clang");
     let mut clang: Option<PathBuf> = None;
     if let Some(dir) = env::var_os("LLVM_MINGW_DIR").filter(|value| !value.is_empty()) {
-        let candidate = Path::new(&dir).join("bin").join(&clang_name);
-        if candidate.is_file() {
-            clang = Some(candidate);
+        let suffixes: &[&str] = if cfg!(windows) {
+            &[".exe", "", ".cmd"]
+        } else {
+            &[""]
+        };
+        for suffix in suffixes {
+            let candidate = Path::new(&dir)
+                .join("bin")
+                .join(format!("{clang_name}{suffix}"));
+            if candidate.is_file() {
+                clang = Some(candidate);
+                break;
+            }
         }
     }
     if clang.is_none() {
