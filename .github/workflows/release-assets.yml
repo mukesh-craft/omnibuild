@@ -36,11 +36,11 @@ jobs:
             build: cargo build --release --locked
             artifact: target/release/omnibuild
           - target: x86_64-apple-darwin
-            os: macos-13
+            os: macos-latest
             archive: tar.gz
             binary: omnibuild
-            build: cargo build --release --locked
-            artifact: target/release/omnibuild
+            build: rustup target add x86_64-apple-darwin && cargo build --release --locked --target x86_64-apple-darwin
+            artifact: target/x86_64-apple-darwin/release/omnibuild
           - target: aarch64-apple-darwin
             os: macos-latest
             archive: tar.gz
@@ -73,8 +73,14 @@ jobs:
       - name: Smoke test
         shell: bash
         run: |
-          "${{ matrix.artifact }}" --version
-          "${{ matrix.artifact }}" doctor
+          if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+            # Built on an ARM64 runner; the x86_64 binary may not execute
+            # there (no Rosetta guarantee), so verify its architecture.
+            file "${{ matrix.artifact }}" | grep -q "x86_64"
+          else
+            "${{ matrix.artifact }}" --version
+            "${{ matrix.artifact }}" doctor
+          fi
       - name: Package
         shell: bash
         run: |
@@ -113,25 +119,51 @@ jobs:
           set -euo pipefail
           version="${{ inputs.release_tag }}"; version="${version#v}"
           name="omnibuild-${version}-${{ matrix.target }}"
-          rm -rf "dist/${name}" "dist/tmp-${name}"
-          mkdir -p "dist/tmp-${name}"
+          rm -rf "dist/${name}" "dist/tmp-${name}" "dist/tmp" "dist/root-${name}"
+          mkdir -p "dist/tmp"
           if [ "${{ matrix.archive }}" = "zip" ]; then
-            if command -v unzip >/dev/null 2>&1; then unzip -q "dist/${name}.zip" -d dist/tmp; fi
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q "dist/${name}.zip" -d dist/tmp
+            elif command -v 7z >/dev/null 2>&1; then
+              7z x -odist/tmp "dist/${name}.zip" >/dev/null
+            else
+              python3 -m zipfile -e "dist/${name}.zip" dist/tmp
+            fi
           else
             tar -xzf "dist/${name}.tar.gz" -C dist/tmp
           fi
-          # The previous step archived a named directory; flatten to archive root for package-manager compatibility.
           src="dist/tmp/${name}"
           if [ -d "$src" ]; then
             stage="dist/root-${name}"
             mkdir -p "$stage"
             cp -R "$src"/. "$stage"/
-            ( cd "$stage"; shasum -a 256 * scripts/* 2>/dev/null > SHA256SUMS || sha256sum * scripts/* 2>/dev/null > SHA256SUMS || true )
+            rm -f "$stage/SHA256SUMS"
+            (
+              cd "$stage"
+              files=()
+              for f in *; do [ -f "$f" ] && files+=( "$f" ); done
+              if [ -d scripts ]; then
+                for f in scripts/*; do [ -f "$f" ] && files+=( "$f" ); done
+              fi
+              if command -v sha256sum >/dev/null 2>&1; then
+                sha256sum "${files[@]}" > SHA256SUMS
+              else
+                shasum -a 256 "${files[@]}" > SHA256SUMS
+              fi
+            )
             rm -f "dist/${name}.${{ matrix.archive }}"
             if [ "${{ matrix.archive }}" = "zip" ]; then
-              ( cd "$stage" && (command -v 7z >/dev/null 2>&1 && 7z a "../../dist/${name}.zip" * scripts >/dev/null || zip -qr "../../dist/${name}.zip" * scripts) )
+              (
+                cd "$stage"
+                files=( * )
+                if command -v 7z >/dev/null 2>&1; then
+                  7z a "../../dist/${name}.zip" "${files[@]}" >/dev/null
+                else
+                  zip -qr "../../dist/${name}.zip" "${files[@]}"
+                fi
+              )
             else
-              tar -czf "dist/${name}.tar.gz" -C "$stage" .
+              COPYFILE_DISABLE=1 tar -czf "dist/${name}.tar.gz" -C "$stage" .
             fi
           fi
       - name: Checksums
