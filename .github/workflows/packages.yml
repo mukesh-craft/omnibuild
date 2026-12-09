@@ -23,6 +23,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install packaging tools
         run: sudo apt-get update && sudo apt-get install -y dpkg-dev gnupg
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
       - name: Download release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,7 +101,15 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install --formula ./packaging/homebrew/omnibuild.rb
+          # Homebrew 7 no longer installs formulae by file path; install
+          # via a temporary local tap instead.
+          taproot=$(mktemp -d)
+          mkdir -p "$taproot/Formula"
+          cp packaging/homebrew/omnibuild.rb "$taproot/Formula/omnibuild.rb"
+          taps="$(brew --repository)/Library/Taps/mukesh-craft"
+          mkdir -p "$taps"
+          ln -sfn "$taproot" "$taps/homebrew-omnibuild"
+          brew install mukesh-craft/omnibuild/omnibuild
           omnibuild --version
           omnibuild doctor
           brew uninstall omnibuild
@@ -123,11 +134,13 @@ jobs:
               ForEach-Object { Get-Content $_.FullName -Tail 200 }
             exit $LASTEXITCODE
           }
-          omnibuild --version
+          $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
+          $omnibuild = Join-Path $env:ChocolateyInstall 'bin\omnibuild.exe'
+          & $omnibuild --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          omnibuild doctor
+          & $omnibuild doctor
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          omnibuild targets | Select-Object -First 20
+          & $omnibuild targets | Select-Object -First 20
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

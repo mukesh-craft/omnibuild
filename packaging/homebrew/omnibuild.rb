@@ -7,11 +7,11 @@ class Omnibuild < Formula
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-aarch64-apple-darwin.tar.gz"
-      sha256 "5333ca597008d8fa9bd349de1a83ee4282b2e2a71cfed9a02397ca1e9ff053c4"
+      sha256 "db51f29a5031ec984e878e6e4eee0d1857e072699f48fe0f0e9e298b4214480f"
     end
     if Hardware::CPU.intel?
       url "https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-x86_64-apple-darwin.tar.gz"
-      sha256 "e9170990adc5032e788b4ef6c55254f1024bb87987f9c8e280ccacca06f392ce"
+      sha256 "8dcdde192b05b7c3f1a4c59a3a276dc59b722dcb0e5e4d896afdb987dea7e16a"
     end
   end
 

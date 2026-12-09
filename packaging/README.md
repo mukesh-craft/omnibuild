@@ -27,12 +27,12 @@ These are the `v0.1.2` archive hashes used by the checked-in metadata:
 
 | Asset | SHA-256 |
 |---|---|
-| `omnibuild-0.1.2-windows-x86_64.zip` | `222099465fd66e5ced9446b10bf28f3c174c1db69c4982eaa402cdaa48c19b6b` |
-| `omnibuild-0.1.2-aarch64-apple-darwin.tar.gz` | `5333ca597008d8fa9bd349de1a83ee4282b2e2a71cfed9a02397ca1e9ff053c4` |
-| `omnibuild-0.1.2-x86_64-apple-darwin.tar.gz` | `e9170990adc5032e788b4ef6c55254f1024bb87987f9c8e280ccacca06f392ce` |
-| `omnibuild-0.1.2-windows-arm64.zip` | `7327d94cf6579f109351454de7c508821a5dc86774bd4fe2dadb136eead3c80b` |
-| `omnibuild-0.1.2-linux-aarch64.tar.gz` | `2cebdbb372de3519dfe0ea5a2abbce7ca95fc19a4442c921df8a0c032c6ecc87` |
-| `omnibuild-0.1.2-linux-x86_64.tar.gz` | `5f01b248e47269df50b0dc597e450a8fa7df88e6b60cc5a9833a81c27681eee4` |
+| `omnibuild-0.1.2-windows-x86_64.zip` | `8ff482cd9fef5d4b4216b6bb601dc7bdb6a0b0244efbe413594dbeb13884d0a1` |
+| `omnibuild-0.1.2-aarch64-apple-darwin.tar.gz` | `db51f29a5031ec984e878e6e4eee0d1857e072699f48fe0f0e9e298b4214480f` |
+| `omnibuild-0.1.2-x86_64-apple-darwin.tar.gz` | `8dcdde192b05b7c3f1a4c59a3a276dc59b722dcb0e5e4d896afdb987dea7e16a` |
+| `omnibuild-0.1.2-windows-arm64.zip` | `24ec5b8889d2fb24f84d00d62021fe9e57e760ed90a109066803af0509c1d265` |
+| `omnibuild-0.1.2-linux-aarch64.tar.gz` | `c8e5cd84f9ce177cec03ecd8a9a68b6e49d3e9dab6ea91c26c9f9ffee2a17cb8` |
+| `omnibuild-0.1.2-linux-x86_64.tar.gz` | `a3fc59e2b2be738ffaeb2670921496d25bd23bdee7e52cf39bba65b09c878825` |
 | source archive for the Termux recipe | `91be97db876c0c82b9745d75ae3e69a5f929563b6cee7448a95499158bfc9e7f` |
 
 ## Expected release layout
