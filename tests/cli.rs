@@ -1990,7 +1990,7 @@ fn dump_build_log(dir: &Path) -> String {
         if log.ends_with(".log")
             && let Ok(text) = fs::read_to_string(&log)
         {
-            out.push_str(&format!("--- {log} ---\n");
+            out.push_str(&format!("--- {log} ---\n"));
             let tail: String = text.chars().rev().take(3000).collect();
             out.push_str(&tail.chars().rev().collect::<String>());
             out.push('\n');
