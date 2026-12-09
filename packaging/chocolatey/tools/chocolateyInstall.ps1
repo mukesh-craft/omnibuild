@@ -7,9 +7,9 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $packageName = 'omnibuild'
 $url64 = 'https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-windows-x86_64.zip'
-$checksum64 = '8FF482CD9FEF5D4B4216B6BB601DC7BDB6A0B0244EFBE413594DBEB13884D0A1'
+$checksum64 = 'B69F517544AB430444FA917EF3F86D2966AE5920530735BF9000C58E7DB05194'
 $urlArm64 = 'https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-windows-arm64.zip'
-$checksumArm64 = '24EC5B8889D2FB24F84D00D62021FE9E57E760ED90A109066803AF0509C1D265'
+$checksumArm64 = '44B6211065466FEC2BD829482294AEBBF567A12845654A94FCD158EF24AFCCB1'
 $isArm64 = $env:PROCESSOR_ARCHITECTURE -eq 'ARM64'
 if ($isArm64 -and $checksumArm64 -notmatch '^REPLACE_') {
   $url64 = $urlArm64
