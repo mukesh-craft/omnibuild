@@ -578,7 +578,12 @@ fn release_inspects_windows_cmake_target_when_zig_is_available() {
     let result = &report["build"]["results"][0];
     assert_eq!(result["target"], "windows-x86_64");
     assert_eq!(result["status"], "success");
-    assert_eq!(result["level"], "inspected");
+    // On a Windows host this is a native build and the artifact executes;
+    // cross hosts stop at inspected.
+    assert_eq!(
+        result["level"],
+        if cfg!(windows) { "executed" } else { "inspected" }
+    );
     assert_eq!(result["artifact"]["format"], "PE");
     assert_eq!(result["artifact"]["architecture"], "x86_64");
 
@@ -1452,9 +1457,10 @@ fn release_inspects_android_with_ndk_when_available() {
     ]);
     assert!(
         output.status.success(),
-        "stderr: {} stdout: {}",
+        "stderr: {} stdout: {} buildlog: {}",
         String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
+        String::from_utf8_lossy(&output.stdout),
+        dump_build_log(&dir)
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("valid json");
     let result = &report["build"]["results"][0];
@@ -1978,6 +1984,21 @@ fn dotnet_builds_and_tests_when_dotnet_available() {
     assert_eq!(result["level"], "tested");
     let _ = fs::remove_dir_all(&dir);
 }
+fn dump_build_log(dir: &Path) -> String {
+    let mut out = String::new();
+    for log in walk_files(&dir.join("dist")) {
+        if log.ends_with(".log")
+            && let Ok(text) = fs::read_to_string(&log)
+        {
+            out.push_str(&format!("--- {log} ---\n");
+            let tail: String = text.chars().rev().take(3000).collect();
+            out.push_str(&tail.chars().rev().collect::<String>());
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn flintc_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("FLINTC").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(value));
