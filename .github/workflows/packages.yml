@@ -48,7 +48,7 @@ jobs:
         run: |
           version="${{ inputs.release_tag }}"
           version="${version#v}"
-          archive="dist/release/omnibuild-${version}-linux-x86_64-musl.tar.gz"
+          archive="dist/release/omnibuild-${version}-linux-x86_64.tar.gz"
           test -f "$archive"
           packaging/debian/build-deb.sh "$archive" "$version" amd64 dist/debs
           dpkg-deb --info "dist/debs/omnibuild_${version}_amd64.deb"

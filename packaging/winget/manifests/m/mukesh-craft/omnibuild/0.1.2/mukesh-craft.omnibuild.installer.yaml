@@ -11,7 +11,7 @@ Installers:
   - RelativeFilePath: omnibuild.exe
     PortableCommandAlias: omnibuild
   InstallerUrl: https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-windows-x86_64.zip
-  InstallerSha256: FC20B2030E9D08AD3576DE2138E6EE147FD875E59FF1CBED52D68CF4DFD2632B
+  InstallerSha256: 222099465FD66E5CED9446B10BF28F3C174C1DB69C4982EAA402CDAA48C19B6B
 ManifestType: installer
 ManifestVersion: 1.10.0
 - Architecture: arm64
@@ -19,4 +19,4 @@ ManifestVersion: 1.10.0
   - RelativeFilePath: omnibuild.exe
     PortableCommandAlias: omnibuild
   InstallerUrl: https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-windows-arm64.zip
-  InstallerSha256: REPLACE_WITH_WINDOWS_ARM64_SHA256
+  InstallerSha256: 7327D94CF6579F109351454DE7C508821A5DC86774BD4FE2DADB136EEAD3C80B

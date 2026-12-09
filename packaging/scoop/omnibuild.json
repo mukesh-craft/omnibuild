@@ -9,11 +9,11 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-windows-x86_64.zip",
-      "hash": "fc20b2030e9d08ad3576de2138e6ee147fd875e59ff1cbed52d68cf4dfd2632b"
+      "hash": "222099465fd66e5ced9446b10bf28f3c174c1db69c4982eaa402cdaa48c19b6b"
     },
     "arm64": {
       "url": "https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-windows-arm64.zip",
-      "hash": "REPLACE_WITH_WINDOWS_ARM64_SHA256"
+      "hash": "7327d94cf6579f109351454de7c508821a5dc86774bd4fe2dadb136eead3c80b"
     }
   },
   "bin": "omnibuild.exe",

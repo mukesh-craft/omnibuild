@@ -1,51 +1,51 @@
 # Package-manager packaging
 
 This directory contains package-manager recipes and manifests for OmniBuild
-`v0.1.1`. They are checked in and validated, but none of the external registries
+`v0.1.2`. They are checked in and validated, but none of the external registries
 have been updated by this repository yet. Do not describe a package as available
 until its install-and-run check passes on the target platform.
 
 ## Status
 
-| Target | Recipe | `v0.1.1` coverage | External publication |
+| Target | Recipe | `v0.1.2` coverage | External publication |
 |---|---|---|---|
 | Termux `pkg` | `termux/omnibuild/build.sh` | Android ARM64 | Pull request to `termux/termux-packages`, or a self-hosted Termux repo |
-| Debian/Ubuntu `apt` | `debian/`, `apt/` | `amd64` from the static musl archive | Host and sign the generated apt repository |
-| macOS Homebrew | `homebrew/omnibuild.rb` | macOS ARM64 | Publish a `homebrew-omnibuild` tap |
-| Windows `winget` | `winget/manifests/` | Windows x64 | Pull request to `microsoft/winget-pkgs` |
-| Windows `scoop` | `scoop/omnibuild.json` | Windows x64 | Publish a Scoop bucket |
-| Windows Chocolatey | `chocolatey/` | Windows x64 | `choco push` with a Chocolatey API key |
+| Debian/Ubuntu `apt` | `debian/`, `apt/` | `amd64` and `arm64` from the linux-x86_64/linux-aarch64 archives | Host and sign the generated apt repository |
+| macOS Homebrew | `homebrew/omnibuild.rb` | macOS ARM64 and Intel | Publish a `homebrew-omnibuild` tap |
+| Windows `winget` | `winget/manifests/` | Windows x64 and ARM64 | Pull request to `microsoft/winget-pkgs` |
+| Windows `scoop` | `scoop/omnibuild.json` | Windows x64 and ARM64 | Publish a Scoop bucket |
+| Windows Chocolatey | `chocolatey/` | Windows x64 and ARM64 | `choco push` with a Chocolatey API key |
 
-The missing artifacts are real gaps, not omissions to hide:
+Remaining gaps:
 
-- no glibc `linux-x86_64` archive (the `.deb` uses the static musl archive);
-- no `linux-aarch64` archive, so no `arm64` `.deb` from `v0.1.1`;
-- no `x86_64-apple-darwin` archive, so the Homebrew formula is ARM64-only;
-- no Windows ARM64 archive.
+- no static musl `linux-x86_64` archive (the `.deb` uses the glibc `linux-x86_64` archive);
+- no `aarch64-linux-android` binary archive (the Termux recipe builds from the source archive).
 
 ## Input hashes
 
-These are the `v0.1.1` archive hashes used by the checked-in metadata:
+These are the `v0.1.2` archive hashes used by the checked-in metadata:
 
 | Asset | SHA-256 |
 |---|---|
-| `omnibuild-0.1.1-windows-x86_64.zip` | `fc20b2030e9d08ad3576de2138e6ee147fd875e59ff1cbed52d68cf4dfd2632b` |
-| `omnibuild-0.1.1-aarch64-apple-darwin.tar.gz` | `a12392676c97a9b648b77a27d30789b85d3155a3acf2b374903051928acf0b70` |
-| `omnibuild-0.1.1-linux-x86_64-musl.tar.gz` | `e1a01f81e82a331b6529a046383cb404e45774fccd65e2b46d85a15fe80195f6` |
-| `omnibuild-0.1.1-aarch64-linux-android.tar.gz` | `38581c519d797e59f9328265fa6d64b4951018e318e5957599ce0561120d8bc5` |
-| source archive for the Termux recipe | `156f1ecb02705678aa9e30c75153c9cf767260f5c5dffb784556b464e38178bd` |
+| `omnibuild-0.1.2-windows-x86_64.zip` | `222099465fd66e5ced9446b10bf28f3c174c1db69c4982eaa402cdaa48c19b6b` |
+| `omnibuild-0.1.2-aarch64-apple-darwin.tar.gz` | `5333ca597008d8fa9bd349de1a83ee4282b2e2a71cfed9a02397ca1e9ff053c4` |
+| `omnibuild-0.1.2-x86_64-apple-darwin.tar.gz` | `e9170990adc5032e788b4ef6c55254f1024bb87987f9c8e280ccacca06f392ce` |
+| `omnibuild-0.1.2-windows-arm64.zip` | `7327d94cf6579f109351454de7c508821a5dc86774bd4fe2dadb136eead3c80b` |
+| `omnibuild-0.1.2-linux-aarch64.tar.gz` | `2cebdbb372de3519dfe0ea5a2abbce7ca95fc19a4442c921df8a0c032c6ecc87` |
+| `omnibuild-0.1.2-linux-x86_64.tar.gz` | `5f01b248e47269df50b0dc597e450a8fa7df88e6b60cc5a9833a81c27681eee4` |
+| source archive for the Termux recipe | `91be97db876c0c82b9745d75ae3e69a5f929563b6cee7448a95499158bfc9e7f` |
 
 ## Expected release layout
 
-These manifests target the published `v0.1.1` assets:
+These manifests target the published `v0.1.2` assets:
 
 - names are `omnibuild-<version>-<target>.tar.gz` or `.zip`;
 - the binary is at the archive root (`omnibuild` or `omnibuild.exe`);
 - the macOS and Linux archives include `README.md`, `LICENSE` and `COPYING`.
 
-The generic `omnibuild package` command currently stages `artifact/<binary>` and names
-archives `omnibuild-<target>-<version>`. Before using its output as a package-manager
-release, either reshape it to the flat version-target layout or update the manifests,
+The generic `omnibuild package` command produces flat version-target archives (`omnibuild-<version>-<target>.tar.gz`/`.zip`
+with the binary at the archive root). Before using its output as a package-manager
+release, update the manifests,
 verifier and workflow together. The verifier inspects the downloaded archives when
 `--assets` is supplied.
 
@@ -70,7 +70,7 @@ Validate the Chocolatey XML and Winget YAML on a host with the relevant tools:
 
 ```bash
 choco pack packaging/chocolatey/omnibuild.nuspec --output-directory dist/packages
-winget validate packaging/winget/manifests/m/mukesh-craft/omnibuild/0.1.1
+winget validate packaging/winget/manifests/m/mukesh-craft/omnibuild/0.1.2
 ```
 
 `winget validate` is not available on Linux. Use `wingetcreate validate` on Windows
@@ -78,12 +78,12 @@ or rely on the submission PR's validation if the local tool is unavailable.
 
 ## Debian package and apt repository
 
-Build the `amd64` `.deb` from the static musl release archive:
+Build the `amd64` `.deb` from the linux-x86_64 release archive:
 
 ```bash
 packaging/debian/build-deb.sh \
-  dist/release/omnibuild-0.1.1-linux-x86_64-musl.tar.gz \
-  0.1.1 \
+  dist/release/omnibuild-0.1.2-linux-x86_64.tar.gz \
+  0.1.2 \
   amd64 \
   dist/packages
 ```
@@ -91,14 +91,14 @@ packaging/debian/build-deb.sh \
 Inspect it:
 
 ```bash
-dpkg-deb --info dist/packages/omnibuild_0.1.1_amd64.deb
-dpkg-deb --contents dist/packages/omnibuild_0.1.1_amd64.deb
+dpkg-deb --info dist/packages/omnibuild_0.1.2_amd64.deb
+dpkg-deb --contents dist/packages/omnibuild_0.1.2_amd64.deb
 ```
 
 Install a local file without a repository:
 
 ```bash
-sudo apt install ./omnibuild_0.1.1_amd64.deb
+sudo apt install ./omnibuild_0.1.2_amd64.deb
 ```
 
 Build an apt repository layout:
@@ -124,7 +124,7 @@ must not be documented as normal `apt` sources; if testing one, use
 
 `termux/omnibuild/build.sh` is intended to be copied to
 `termux-packages/packages/omnibuild/build.sh` in a pull request. It builds from
-the `v0.1.1` source tarball with `termux_setup_rust` and installs the binary into
+the `v0.1.2` source tarball with `termux_setup_rust` and installs the binary into
 `$TERMUX_PREFIX/bin`.
 
 A self-hosted Termux repository is an alternative, but it must be signed and
@@ -133,7 +133,7 @@ advertised until either the official recipe or a self-hosted repository is live.
 
 ## Homebrew
 
-The formula is ARM64-only:
+The formula covers ARM64 and Intel macOS:
 
 ```bash
 brew install --formula ./packaging/homebrew/omnibuild.rb
@@ -152,7 +152,7 @@ notarized macOS distribution.
 ## Winget
 
 Submit the three files under
-`winget/manifests/m/mukesh-craft/omnibuild/0.1.1/` to
+`winget/manifests/m/mukesh-craft/omnibuild/0.1.2/` to
 `microsoft/winget-pkgs`. The package identifier is `mukesh-craft.omnibuild`.
 `wingetcreate` can submit or update the manifests, but the three-file layout here
 is the canonical reviewed copy.
@@ -192,7 +192,7 @@ script downloads the archive, verifies the checksum, extracts it, and creates an
 Publish only after local installation testing:
 
 ```powershell
-choco push dist/packages/omnibuild.0.1.1.nupkg `
+choco push dist/packages/omnibuild.0.1.2.nupkg `
   --source https://push.chocolatey.org/ `
   --api-key $env:CHOCO_API_KEY
 ```

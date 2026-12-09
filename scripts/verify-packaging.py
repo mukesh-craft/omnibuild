@@ -272,9 +272,9 @@ def main() -> int:
         sums = load_sums(args.sums)
         expected_windows = release_asset(version, "windows-x86_64.zip")
         expected_macos = release_asset(version, "aarch64-apple-darwin.tar.gz")
-        expected_linux = release_asset(version, "linux-x86_64-musl.tar.gz")
-        expected_android = release_asset(version, "aarch64-linux-android.tar.gz")
-        for name in (expected_windows, expected_macos, expected_linux, expected_android):
+        expected_linux = release_asset(version, "linux-x86_64.tar.gz")
+        expected_linux_arm = release_asset(version, "linux-aarch64.tar.gz")
+        for name in (expected_windows, expected_macos, expected_linux, expected_linux_arm):
             if name not in sums:
                 errors.append(f"SHA256SUMS is missing {name}")
         if expected_windows in sums and windows_hash:
@@ -310,8 +310,8 @@ def main() -> int:
                 "LICENSE",
                 "COPYING",
             ),
-            release_asset(version, "linux-x86_64-musl.tar.gz"): ("omnibuild",),
-            release_asset(version, "aarch64-linux-android.tar.gz"): ("omnibuild",),
+            release_asset(version, "linux-x86_64.tar.gz"): ("omnibuild",),
+            release_asset(version, "linux-aarch64.tar.gz"): ("omnibuild",),
         }
         for name, required in layout_checks.items():
             path = assets / name
