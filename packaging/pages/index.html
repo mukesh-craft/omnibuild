@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniBuild — a build orchestrator that proves “built” vs “works”</title>
+<meta name="description" content="Local-first build orchestrator and artifact verifier. Detects Cargo/CMake/Flint/Go/Maven/Gradle/Swift/.NET/npm/Python projects, plans honestly, builds across targets with Zig/NDK/LLVM-MinGW, inspects and executes artifacts, records tested verification, and packages releases with checksums.">
+<style>
+:root{
+  --bg:#0b1220; --panel:#111a2e; --panel2:#0f1729; --line:#22304d;
+  --text:#e6eefc; --muted:#9db1cf; --cyan:#38bdf8; --green:#34d399;
+  --amber:#fbbf24; --violet:#a78bfa; --radius:14px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header.top{border-bottom:1px solid var(--line);background:rgba(11,18,32,.92);position:sticky;top:0;z-index:10;backdrop-filter:blur(6px)}
+nav{display:flex;align-items:center;gap:18px;padding:12px 0;flex-wrap:wrap}
+.logo{font-weight:800;font-size:1.15rem;color:var(--text)}
+.logo .dot{color:var(--green)}
+nav .links{margin-left:auto;display:flex;gap:16px;flex-wrap:wrap;font-size:.95rem}
+nav .links a{color:var(--muted)}
+nav .links a:hover{color:var(--text);text-decoration:none}
+.hero{padding:64px 0 28px;text-align:left}
+.hero h1{font-size:2.6rem;line-height:1.15;margin:0 0 14px;max-width:780px}
+.hero h1 .accent{color:var(--cyan)}
+.hero p.lede{font-size:1.2rem;color:var(--muted);max-width:760px;margin:0 0 20px}
+.badges{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px}
+.badges img{height:22px}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.btn{display:inline-block;padding:11px 18px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-weight:600;cursor:pointer;font-size:1rem}
+.btn.primary{background:var(--cyan);border-color:var(--cyan);color:#06202e}
+.btn:hover{text-decoration:none;filter:brightness(1.12)}
+.btn:focus-visible,a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+section{padding:34px 0}
+h2{font-size:1.7rem;margin:0 0 8px}
+.sub{color:var(--muted);margin:0 0 22px;max-width:820px}
+.term{background:#05080f;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.term-bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tdot{width:11px;height:11px;border-radius:50%}
+.term-bar .title{color:var(--muted);font-size:.85rem;margin-left:6px}
+.term-controls{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:999px;padding:5px 12px;font-size:.85rem;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--cyan);color:#06202e;border-color:var(--cyan);font-weight:700}
+.term-body{padding:18px 18px 22px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92rem;min-height:250px;white-space:pre-wrap;word-break:break-word}
+.term-body .cmd{color:var(--text)}
+.term-body .ok{color:var(--green)}
+.term-body .muted{color:var(--muted)}
+.term-body .warn{color:var(--amber)}
+.term-body .cyan{color:var(--cyan)}
+.cursor{display:inline-block;width:9px;height:1.05em;background:var(--green);vertical-align:text-bottom;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+.card h3{margin:0 0 6px;font-size:1.05rem}
+.card p{margin:0;color:var(--muted);font-size:.94rem}
+.pipeline{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-weight:600}
+.arrow{color:var(--cyan);font-weight:800}
+.levels{display:grid;grid-template-columns:1fr 1.4fr;gap:16px}
+@media(max-width:760px){.levels{grid-template-columns:1fr}.hero h1{font-size:2rem}}
+.level-btns{display:flex;flex-direction:column;gap:8px}
+.level-btn{text-align:left;padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);cursor:pointer;font-size:1rem;font-weight:600}
+.level-btn[aria-selected="true"]{background:var(--cyan);color:#06202e;border-color:var(--cyan)}
+.level-panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px;min-height:150px}
+.level-panel h3{margin-top:0}
+.level-panel p{color:var(--muted)}
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+table.matrix{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+table.matrix th,table.matrix td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+table.matrix th{color:var(--muted);font-size:.85rem;text-transform:uppercase;letter-spacing:.04em}
+table.matrix tr:last-child td{border-bottom:none}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.82rem;font-weight:700;border:1px solid var(--line)}
+.pill.exec{background:rgba(52,211,153,.16);color:var(--green);border-color:rgba(52,211,153,.45)}
+.pill.insp{background:rgba(56,189,248,.14);color:var(--cyan);border-color:rgba(56,189,248,.4)}
+.pill.exp{background:rgba(251,191,36,.13);color:var(--amber);border-color:rgba(251,191,36,.4)}
+.adapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.adapter{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px}
+.adapter b{display:block;margin-bottom:4px}
+.adapter span{color:var(--muted);font-size:.9rem}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:0}
+.tab{border:1px solid var(--line);border-bottom:none;background:var(--panel2);color:var(--muted);padding:9px 16px;border-radius:10px 10px 0 0;cursor:pointer;font-size:.95rem;font-weight:600}
+.tab[aria-selected="true"]{background:var(--panel);color:var(--text)}
+.codeblock{background:#05080f;border:1px solid var(--line);border-radius:0 12px 12px 12px;padding:16px;position:relative}
+.codeblock pre{margin:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.92rem;overflow-x:auto;white-space:pre}
+.copybtn{position:absolute;top:10px;right:10px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:700}
+details p{color:var(--muted)}
+footer{border-top:1px solid var(--line);padding:28px 0 44px;color:var(--muted);font-size:.92rem}
+footer .wrap{display:flex;gap:16px;flex-wrap:wrap}
+@media(prefers-reduced-motion:reduce){.cursor{animation:none}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <nav aria-label="Main">
+      <span class="logo">OmniBuild<span class="dot">.</span></span>
+      <span class="links">
+        <a href="#terminal">Demo</a><a href="#levels">Verification</a><a href="#targets">Targets</a><a href="#install">Install</a><a href="https://github.com/mukesh-craft/omnibuild">GitHub</a><a href="https://github.com/mukesh-craft/omnibuild/releases/latest">Releases</a>
+      </span>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <h1>A build orchestrator that refuses to confuse <span class="accent">“compiled”</span> with <span class="accent">“works”</span>.</h1>
+    <p class="lede">OmniBuild detects your project, plans honestly for every target, builds with Cargo, CMake, Flint, Go, Swift, .NET, Maven, Gradle, npm or Python toolchains — then <strong>inspects</strong> the artifact, <strong>executes</strong> it when it can, runs the project’s own tests, and records all of it as auditable JSON manifests with checksums.</p>
+    <div class="badges">
+      <a href="https://github.com/mukesh-craft/omnibuild/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mukesh-craft/omnibuild?label=release"></a>
+      <a href="https://github.com/mukesh-craft/omnibuild/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/mukesh-craft/omnibuild/total"></a>
+      <a href="https://github.com/mukesh-craft/omnibuild/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/mukesh-craft/omnibuild/ci.yml?label=CI"></a>
+    </div>
+    <div class="cta">
+      <a class="btn primary" href="#install">Get v0.1.2</a>
+      <a class="btn" href="https://github.com/mukesh-craft/omnibuild">Star on GitHub</a>
+      <a class="btn" href="#terminal">Watch it work ↓</a>
+    </div>
+    <p class="sub">Single binary. No daemon, no account, no hosted service. Developed on Android/Termux, verified on Linux, macOS and Windows CI.</p>
+  </div>
+</section>
+
+<section id="terminal">
+  <div class="wrap">
+    <h2>See the evidence levels in action</h2>
+    <p class="sub">Four real workflows. Notice the level each one honestly earns: <code>inspected</code> when it cannot run here, <code>executed</code> only when it really ran, <code>tested</code> only when the project’s own tests pass.</p>
+    <div class="term">
+      <div class="term-bar">
+        <span class="tdot" style="background:#f87171"></span><span class="tdot" style="background:#fbbf24"></span><span class="tdot" style="background:#34d399"></span>
+        <span class="title">omnibuild — terminal demo</span>
+        <span class="term-controls" role="group" aria-label="Demo scenarios">
+          <button class="chip" data-scenario="0" aria-pressed="true">Windows cross</button>
+          <button class="chip" data-scenario="1" aria-pressed="false">Android + NDK</button>
+          <button class="chip" data-scenario="2" aria-pressed="false">Headless GUI</button>
+          <button class="chip" data-scenario="3" aria-pressed="false">Project tests</button>
+          <button class="chip" id="playpause" aria-pressed="false">❚❚ Pause</button>
+        </span>
+      </div>
+      <div class="term-body" id="termBody" aria-label="Animated terminal demonstration"><span class="cursor" aria-hidden="true"></span></div>
+    </div>
+  </div>
+</section>
+
+<section id="highlights">
+  <div class="wrap">
+    <h2>Highlights</h2>
+    <p class="sub">The cross-compilation and verification problems other tools leave to your shell scripts — handled, recorded, and falsifiable.</p>
+    <div class="cards">
+      <div class="card"><h3>Evidence, not exit codes</h3><p>Every target ends as <code>built</code>, <code>inspected</code>, <code>executed</code> or <code>tested</code> — with exact commands, toolchain versions, logs and SHA-256 in JSON manifests. A failed smoke-run still keeps the verified artifact.</p></div>
+      <div class="card"><h3>Cross-compilation, handled</h3><p>cc-rs `CC/CXX/AR` exports, Windows `.def` + versioned import-lib + windres translation, synthesized `libsynchronization.a`, Android NDK sysroots, LLVM-MinGW for Windows ARM64, Zig linking everywhere else.</p></div>
+      <div class="card"><h3>Honest planning</h3><p><code>plan</code> says BLOCKED or EXPERIMENTAL with the actual remedy — missing pkg-config sysroot, NDK, WASI std, linker — instead of a false READY that dies 20 minutes into a build.</p></div>
+      <div class="card"><h3>Local-first</h3><p>One Rust binary. No daemon, account or hosted workers. Content-addressed local cache, plain-JSON manifests, offline-friendly packaging on your machine.</p></div>
+      <div class="card"><h3>Release-ready output</h3><p>Flat `.tar.gz`/`.zip` archives with `SHA256SUMS`, Debian packages, a Chocolatey package, and a live APT repository — all built and install-tested in CI.</p></div>
+      <div class="card"><h3>Headless-safe</h3><p>GUI apps in CI? `--no-run` inspects without executing. Need proof instead? `--project-tests` runs the real suite and upgrades the level to `tested`.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How a run works</h2>
+    <p class="sub">No shell anywhere in the pipeline: commands are spawned directly with explicit args, working directory, environment, timeout and log file.</p>
+    <div class="pipeline" aria-label="Build pipeline">
+      <span class="step">detect</span><span class="arrow">→</span>
+      <span class="step">plan readiness</span><span class="arrow">→</span>
+      <span class="step">select adapter</span><span class="arrow">→</span>
+      <span class="step">build</span><span class="arrow">→</span>
+      <span class="step">inspect binary</span><span class="arrow">→</span>
+      <span class="step">execute / test</span><span class="arrow">→</span>
+      <span class="step">cache</span><span class="arrow">→</span>
+      <span class="step">manifests + package</span>
+    </div>
+  </div>
+</section>
+
+<section id="levels">
+  <div class="wrap">
+    <h2>Verification levels</h2>
+    <p class="sub">Click a level. This honesty ladder is the whole point of OmniBuild.</p>
+    <div class="levels">
+      <div class="level-btns" role="tablist" aria-label="Verification levels">
+        <button class="level-btn" role="tab" aria-selected="true" data-level="built">built</button>
+        <button class="level-btn" role="tab" aria-selected="false" data-level="inspected">inspected</button>
+        <button class="level-btn" role="tab" aria-selected="false" data-level="executed">executed</button>
+        <button class="level-btn" role="tab" aria-selected="false" data-level="tested">tested</button>
+      </div>
+      <div class="level-panel" role="tabpanel" id="levelPanel">
+        <h3 id="levelTitle">built</h3>
+        <p id="levelText">A build command produced a file, but inspection did not pass. The artifact is recorded, the failure is recorded — nothing is dressed up as success.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="targets">
+  <div class="wrap">
+    <h2>Supported targets</h2>
+    <p class="sub">Filter by platform family. “Best verified result” is the strongest evidence actually produced for that row — not a promise.</p>
+    <div class="filters" role="group" aria-label="Filter targets by platform">
+      <button class="chip" data-filter="all" aria-pressed="true">All</button>
+      <button class="chip" data-filter="linux" aria-pressed="false">Linux</button>
+      <button class="chip" data-filter="macos" aria-pressed="false">macOS</button>
+      <button class="chip" data-filter="windows" aria-pressed="false">Windows</button>
+      <button class="chip" data-filter="android" aria-pressed="false">Android</button>
+      <button class="chip" data-filter="wasm" aria-pressed="false">WASM</button>
+    </div>
+    <table class="matrix" id="matrix">
+      <thead><tr><th>Target</th><th>Tier</th><th>Builders</th><th>Best verified result</th></tr></thead>
+      <tbody>
+        <tr data-os="android"><td><code>android-arm64</code></td><td>1</td><td>Cargo, CMake, Flint (native) · Cargo cross (NDK)</td><td><span class="pill exec">Executed natively</span> cross inspected</td></tr>
+        <tr data-os="linux"><td><code>linux-x86_64</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill insp">Inspected</span> glibc binary</td></tr>
+        <tr data-os="linux"><td><code>linux-x86_64-musl</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed via qemu</span></td></tr>
+        <tr data-os="linux"><td><code>linux-aarch64</code></td><td>1</td><td>Cargo, CMake, Flint</td><td><span class="pill insp">Inspected</span></td></tr>
+        <tr data-os="linux"><td><code>linux-riscv64</code></td><td>3</td><td>Cargo, CMake, Flint</td><td><span class="pill exp">Inspected · experimental</span></td></tr>
+        <tr data-os="macos"><td><code>macos-arm64</code></td><td>2</td><td>Cargo, Flint</td><td><span class="pill exec">Executed on macOS CI</span></td></tr>
+        <tr data-os="macos"><td><code>macos-x86_64</code></td><td>3</td><td>Cargo</td><td><span class="pill insp">Inspected</span></td></tr>
+        <tr data-os="windows"><td><code>windows-x86_64</code></td><td>2</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed on Windows CI</span></td></tr>
+        <tr data-os="windows"><td><code>windows-arm64</code></td><td>3</td><td>Cargo (LLVM-MinGW)</td><td><span class="pill insp">Inspected</span> <span class="pill exp">experimental w/o LLVM-MinGW</span></td></tr>
+        <tr data-os="wasm"><td><code>wasm32-wasi</code></td><td>3</td><td>Cargo, CMake, Flint</td><td><span class="pill exec">Executed with wasmtime</span></td></tr>
+      </tbody>
+    </table>
+    <p class="sub" style="margin-top:12px">Full matrix, tiers and caveats live in the <a href="https://github.com/mukesh-craft/omnibuild#verified-target-matrix">README</a>.</p>
+  </div>
+</section>
+
+<section id="adapters">
+  <div class="wrap">
+    <h2>Adapters</h2>
+    <p class="sub">Detection also recognises Go, Maven, Gradle, SwiftPM, dotnet, npm and Python markers in monorepos — <code>detect</code> respects <code>.gitignore</code>, so staged runtimes aren’t phantom projects.</p>
+    <div class="adapters">
+      <div class="adapter"><b>Cargo</b><span>native binary · ELF/PE/Mach-O/WASM</span></div>
+      <div class="adapter"><b>CMake</b><span>native binary via Zig toolchain</span></div>
+      <div class="adapter"><b>Flint</b><span>native binary via flintc + Zig runtime</span></div>
+      <div class="adapter"><b>Go</b><span>native binary · GOOS/GOARCH cross</span></div>
+      <div class="adapter"><b>SwiftPM</b><span>native binary (macOS/Linux)</span></div>
+      <div class="adapter"><b>.NET</b><span>self-contained single-file app</span></div>
+      <div class="adapter"><b>Maven</b><span>jar archive</span></div>
+      <div class="adapter"><b>Gradle</b><span>jar archive</span></div>
+      <div class="adapter"><b>npm</b><span>tarball (npm pack)</span></div>
+      <div class="adapter"><b>Python</b><span>wheel (pip wheel)</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install</h2>
+    <p class="sub">Pick your channel. The APT repository is live (unsigned for now — hence <code>[trusted=yes]</code>); archives are on the <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a> with <code>SHA256SUMS</code>.</p>
+    <div class="tabs" role="tablist" aria-label="Install methods">
+      <button class="tab" role="tab" aria-selected="true" data-tab="apt">Debian / Ubuntu (APT)</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="download">Download archive</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="source">Build from source</button>
+    </div>
+    <div class="codeblock">
+      <button class="btn copybtn" id="copyBtn" type="button">Copy</button>
+      <pre id="installCode" tabindex="0"></pre>
+    </div>
+    <p class="sub" style="margin-top:10px">Then verify what you got: <code>omnibuild --version</code> · <code>omnibuild doctor</code> · <code>omnibuild plan --target windows-x86_64</code></p>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Straight answers</h2>
+    <details><summary>Is it a replacement for Cargo, CMake or Zig?</summary><p>No. It coordinates them — they still do the compiling. OmniBuild adds target selection, honest readiness planning, verification levels, caching, manifests and packaging around them.</p></details>
+    <details><summary>Does it run my test suite?</summary><p>Yes, optionally: <code>--project-tests</code> runs <code>cargo test</code>, <code>ctest</code>, <code>go test</code>, <code>mvn/gradle test</code>, <code>npm test</code>, <code>swift test</code>, <code>dotnet test</code> or pytest/unittest after the build, and passing suites upgrade the level to <code>tested</code>. The default smoke-run only executes the artifact once.</p></details>
+    <details><summary>Can it cross-compile from my phone?</summary><p>That’s where it was born: Termux on Android aarch64 builds natively and cross-builds Linux, Windows, macOS and WASM artifacts (inspected here, executed on CI runners).</p></details>
+    <details><summary>Is it production-ready?</summary><p>It’s an experimental 0.1.2 proof of concept with a deliberately narrow, evidence-backed matrix. Use it to make build evidence explicit — not as the only gate for a production release.</p></details>
+    <details><summary>What’s the license?</summary><p>Source-available under the OmniBuild License 1.0 with a separate GPLv2 alternative (not OSI-approved, due to the hosting field-of-use restriction). Full rationale and compliance checklist are in the <a href="https://github.com/mukesh-craft/omnibuild#license">README</a>.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>OmniBuild — evidence over claims.</span>
+    <span><a href="https://github.com/mukesh-craft/omnibuild">GitHub</a> · <a href="https://github.com/mukesh-craft/omnibuild/releases/tag/v0.1.2">v0.1.2 release</a> · <a href="https://mukesh-craft.github.io/omnibuild/dists/stable/Release">APT repository metadata</a></span>
+    <span>Experimental software. Verify checksums before trusting downloads.</span>
+  </div>
+</footer>
+
+<script>
+(function(){
+  "use strict";
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- terminal demo ---------- */
+  var scenarios = [
+    { cmd: "omnibuild release --path . --target windows-x86_64",
+      out: [
+        ["ok", "windows-x86_64  SUCCESS  inspected"],
+        ["muted", "  adapter   cargo"],
+        ["muted", "  artifact  dist/demo/windows-x86_64/demo.exe"],
+        ["muted", "  format    PE / x86_64 (executable)"],
+        ["cyan", "  sha256    b69f5175… (see SHA256SUMS)"],
+        ["muted", "→ built + inspected here; executed on Windows CI."]
+      ]},
+    { cmd: "export ANDROID_NDK_HOME=~/android-ndk && omnibuild release --target android-arm64",
+      out: [
+        ["ok", "android-arm64  SUCCESS  inspected"],
+        ["muted", "  adapter   cargo (NDK clang)"],
+        ["muted", "  format    ELF / aarch64 (dynamic)"],
+        ["cyan", "  NDK sysroot detected — plan READY, no false promises."],
+        ["muted", "→ cross-built + inspected; runs on Android devices."]
+      ]},
+    { cmd: "omnibuild release --path . --no-run   # GUI app, headless CI",
+      out: [
+        ["ok", "linux-x86_64  SUCCESS  inspected"],
+        ["warn", "  execution   skipped by --no-run (no display here)"],
+        ["muted", "  format    ELF / x86_64 (dynamic)"],
+        ["muted", "→ honest level: inspected, never dressed up as executed."]
+      ]},
+    { cmd: "omnibuild package --path . --project-tests",
+      out: [
+        ["ok", "macos-arm64  SUCCESS  tested"],
+        ["cyan", "  project test suite … passed"],
+        ["muted", "  packages  omnibuild-0.1.2-macos-arm64.tar.gz"],
+        ["muted", "→ built + inspected + executed + tested. Full evidence."]
+      ]}
+  ];
+  var term = document.getElementById("termBody");
+  var chips = Array.prototype.slice.call(document.querySelectorAll("[data-scenario]"));
+  var playBtn = document.getElementById("playpause");
+  var current = 0, playing = !reduced, timer = null, cancelled = false;
+
+  function escapeHtml(s){ return s.replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function renderScenario(idx, instant){
+    var sc = scenarios[idx];
+    term.textContent = "";
+    var cmdLine = document.createElement("span");
+    cmdLine.className = "cmd";
+    term.appendChild(cmdLine);
+    var cursor = document.createElement("span");
+    cursor.className = "cursor";
+    cursor.setAttribute("aria-hidden", "true");
+    function finish(){
+      cmdLine.textContent = "$ " + sc.cmd;
+      term.appendChild(cursor);
+      sc.out.forEach(function(pair){
+        var div = document.createElement("div");
+        div.className = pair[0];
+        div.textContent = pair[1];
+        term.appendChild(div);
+      });
+      term.appendChild(cursor);
+    }
+    if (instant || reduced) { finish(); return; }
+    var i = 0;
+    var prefix = "$ ";
+    (function type(){
+      if (cancelled) return;
+      if (i <= sc.cmd.length) {
+        cmdLine.textContent = prefix + sc.cmd.slice(0, i);
+        if (!term.contains(cursor)) term.appendChild(cursor);
+        i++;
+        timer = setTimeout(type, 16);
+      } else {
+        term.appendChild(cursor);
+        var delay = 350;
+        sc.out.forEach(function(pair){
+          timer = setTimeout(function(){
+            if (cancelled) return;
+            var div = document.createElement("div");
+            div.className = pair[0];
+            div.textContent = pair[1];
+            term.insertBefore(div, cursor);
+          }, delay);
+          delay += 420;
+        });
+        timer = setTimeout(function(){ if (!cancelled && playing) next(); }, delay + 2600);
+      }
+    })();
+  }
+  function select(idx, instant){
+    current = idx;
+    chips.forEach(function(ch, i){ ch.setAttribute("aria-pressed", i === idx ? "true" : "false"); });
+    cancelled = false;
+    if (timer) clearTimeout(timer);
+    renderScenario(idx, instant);
+  }
+  function next(){ select((current + 1) % scenarios.length, false); }
+  chips.forEach(function(ch){
+    ch.addEventListener("click", function(){ select(parseInt(ch.getAttribute("data-scenario"), 10), false); });
+  });
+  playBtn.addEventListener("click", function(){
+    playing = !playing;
+    playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
+    playBtn.setAttribute("aria-pressed", playing ? "false" : "true");
+    cancelled = !playing;
+    if (timer) clearTimeout(timer);
+    if (playing) select(current, false);
+  });
+  if (reduced) { playBtn.textContent = "▶ Play"; select(0, true); }
+  else { select(0, false); }
+
+  /* ---------- verification levels ---------- */
+  var levels = {
+    built: ["built", "A build command produced a file, but inspection did not pass. The artifact and the failure are both recorded — nothing is dressed up as success."],
+    inspected: ["inspected", "The artifact was opened and verified: binary format, architecture and executable kind match the target, and its SHA-256 is recorded. It has not necessarily run anywhere."],
+    executed: ["executed", "The artifact was actually run successfully on a suitable host (native, qemu for musl, or wasmtime for WASI). Only now is “it works here” a fair claim."],
+    tested: ["tested", "The project's own test suite ran and passed after the build (cargo test, ctest, go test, mvn/gradle test, npm/swift/dotnet test, pytest/unittest). The strongest evidence OmniBuild emits."]
+  };
+  var levelBtns = document.querySelectorAll(".level-btn");
+  var levelTitle = document.getElementById("levelTitle");
+  var levelText = document.getElementById("levelText");
+  levelBtns.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      levelBtns.forEach(function(b){ b.setAttribute("aria-selected", "false"); });
+      btn.setAttribute("aria-selected", "true");
+      var d = levels[btn.getAttribute("data-level")];
+      levelTitle.textContent = d[0];
+      levelText.textContent = d[1];
+    });
+  });
+
+  /* ---------- target matrix filter ---------- */
+  var filterBtns = document.querySelectorAll("[data-filter]");
+  var rows = document.querySelectorAll("#matrix tbody tr");
+  filterBtns.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      filterBtns.forEach(function(b){ b.setAttribute("aria-pressed", "false"); });
+      btn.setAttribute("aria-pressed", "true");
+      var f = btn.getAttribute("data-filter");
+      rows.forEach(function(row){
+        row.style.display = (f === "all" || row.getAttribute("data-os") === f) ? "" : "none";
+      });
+    });
+  });
+
+  /* ---------- install tabs + copy ---------- */
+  var installs = {
+    apt: "echo \"deb [trusted=yes] https://mukesh-craft.github.io/omnibuild/ stable main\" \\\n  | sudo tee /etc/apt/sources.list.d/omnibuild.list\nsudo apt update && sudo apt install omnibuild\nomnibuild --version",
+    download: "curl -LO https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/omnibuild-0.1.2-linux-x86_64.tar.gz\ncurl -LO https://github.com/mukesh-craft/omnibuild/releases/download/v0.1.2/SHA256SUMS\nsha256sum -c SHA256SUMS   # or: shasum -a 256 -c SHA256SUMS\ntar xzf omnibuild-0.1.2-linux-x86_64.tar.gz && ./omnibuild --version",
+    source: "git clone https://github.com/mukesh-craft/omnibuild.git\ncd omnibuild && cargo build --release\n./target/release/omnibuild --version"
+  };
+  var tabBtns = document.querySelectorAll(".tab");
+  var codeEl = document.getElementById("installCode");
+  var copyBtn = document.getElementById("copyBtn");
+  var currentTab = "apt";
+  function showTab(name){
+    currentTab = name;
+    tabBtns.forEach(function(b){ b.setAttribute("aria-selected", b.getAttribute("data-tab") === name ? "true" : "false"); });
+    codeEl.textContent = installs[name];
+    copyBtn.textContent = "Copy";
+  }
+  tabBtns.forEach(function(btn){
+    btn.addEventListener("click", function(){ showTab(btn.getAttribute("data-tab")); });
+  });
+  showTab("apt");
+  copyBtn.addEventListener("click", function(){
+    var text = installs[currentTab];
+    function done(){ copyBtn.textContent = "Copied ✓"; setTimeout(function(){ copyBtn.textContent = "Copy"; }, 1800); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); });
+    } else { fallbackCopy(text); done(); }
+  });
+  function fallbackCopy(text){
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+})();
+</script>
+</body>
+</html>

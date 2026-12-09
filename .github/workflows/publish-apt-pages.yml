@@ -57,6 +57,8 @@ jobs:
             gpg --batch --armor --export "$APT_GPG_KEY_ID" > dist/apt-repo/omnibuild.gpg.asc
           fi
           cp dist/apt-repo/omnibuild.gpg.asc dist/apt-repo/README.txt 2>/dev/null || printf 'Unsigned test repository. Do not use in production.\n' > dist/apt-repo/README.txt
+      - name: Add landing page
+        run: cp packaging/pages/index.html dist/apt-repo/index.html
       - uses: actions/configure-pages@v5
         with:
           # Create the Pages site (source: GitHub Actions) if this repo
