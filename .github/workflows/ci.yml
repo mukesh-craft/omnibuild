@@ -157,3 +157,4 @@ jobs:
           & $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: cargo test
+        timeout-minutes: 25

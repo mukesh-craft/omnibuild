@@ -325,7 +325,10 @@ impl Adapter for CMakeAdapter {
         configure.arg(context.root.display().to_string());
         configure.arg("-B");
         configure.arg(build_dir.display().to_string());
-        if toolchain::check_tool("ninja", None, None).available {
+        // Ninja on Windows needs a cl.exe-capable environment (vcvars)
+        // that plain shells do not have; the default generator (Visual
+        // Studio) discovers the compiler itself there.
+        if !cfg!(windows) && toolchain::check_tool("ninja", None, None).available {
             configure.arg("-G");
             configure.arg("Ninja");
         }
@@ -820,6 +823,7 @@ impl Adapter for GradleAdapter {
         spec.arg("-x");
         spec.arg("test");
         spec.arg("--console=plain");
+        spec.arg("--no-daemon");
         spec.timeout(context.timeout);
         let log_path = context.work_dir.join("build.log");
         let command = exec_checked(&spec, &log_path, "gradle build")?;
@@ -842,6 +846,7 @@ impl Adapter for GradleAdapter {
         let mut spec = CommandSpec::new(program, context.root);
         spec.arg("test");
         spec.arg("--console=plain");
+        spec.arg("--no-daemon");
         spec.timeout(context.timeout);
         Ok(Some(spec))
     }

@@ -246,9 +246,11 @@ pub fn android_ndk_clang(spec: &TargetSpec, cxx: bool) -> Option<PathBuf> {
             continue;
         };
         for entry in entries.flatten() {
-            let candidate = entry.path().join("bin").join(&binary);
-            if candidate.is_file() {
-                return Some(candidate);
+            for suffix in ["", ".cmd", ".exe"] {
+                let candidate = entry.path().join("bin").join(format!("{binary}{suffix}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }

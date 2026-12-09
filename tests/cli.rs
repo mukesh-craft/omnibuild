@@ -445,6 +445,11 @@ fn release_builds_and_executes_rust_cross_target_when_tools_are_available() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// The CMake zig toolchain uses POSIX shell compiler wrappers, which
+// CMake cannot execute on Windows hosts; cross CMake is verified from
+// Linux/macOS hosts instead (and Windows execution is covered by the
+// cross-built artifact checks).
+#[cfg(not(windows))]
 #[test]
 fn release_builds_and_executes_wasm_cmake_target_when_tools_are_available() {
     for tool in ["cmake", "zig", "wasmtime"] {
