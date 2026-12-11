@@ -28,6 +28,7 @@ that cannot natively run every target it builds for.
 ## See it in 30 seconds
 
 
+
 An illustrative session (this is the same flow the [landing page](https://mukesh-craft.github.io/omnibuild/)
 demonstrates interactively, including a live WebAssembly module running in your browser):
 
@@ -50,6 +51,7 @@ commands, toolchain versions, logs, SHA-256 hashes and the verification level ea
 actually earned. That evidence, not the compiler's exit code, is the product.
 
 ## The evidence ladder
+
 
 
 A compiler exiting `0` proves exactly one thing: a compiler exited `0`. OmniBuild records
@@ -75,8 +77,8 @@ Three consequences follow from taking the ladder seriously:
 
 ## Quick start
 
-
 ### Install OmniBuild
+
 
 From source (Rust 1.85 or newer — the crate uses edition 2024; tested with 1.99.1):
 
@@ -121,6 +123,7 @@ and macOS targets.
 
 ### Your first build
 
+
 ```bash
 cd /path/to/your/project
 
@@ -158,89 +161,13 @@ Use a target that `plan` reports as `READY`. If no target is passed, OmniBuild u
 host target. On Termux aarch64 that is `android-arm64`; on Linux x86-64 it is
 `linux-x86_64`.
 
-### Package-manager packaging
-
-The APT repository is published (unsigned) on GitHub Pages — see above. The other
-recipes are validated and install-tested in CI on native runners, but their public
-registries are not published yet, so do not describe those channels as installable until
-they are.
-
-| Channel | In-tree package source | `v0.1.2` coverage | External step |
-|---|---|---|---|
-| Termux `pkg` | `packaging/termux/omnibuild/build.sh` | Android ARM64 | `termux-packages` PR or self-hosted repo |
-| Debian/Ubuntu `apt` | `packaging/debian/`, `packaging/apt/` | `amd64` + `arm64`, live on GitHub Pages (unsigned) | Sign the repository (GPG secrets) |
-| macOS Homebrew | `packaging/homebrew/omnibuild.rb` | macOS ARM64 and Intel | Publish a tap |
-| Windows `winget` | `packaging/winget/manifests/` | Windows x64 and ARM64 | Submit to `microsoft/winget-pkgs` |
-| Windows `scoop` | `packaging/scoop/omnibuild.json` | Windows x64 and ARM64 | Publish a bucket |
-| Windows Chocolatey | `packaging/chocolatey/` | Windows x64 and ARM64 | `choco push` with an API key |
-
-The in-tree files can be tested locally:
-
-```bash
-# Build and install a Debian package from the Linux archive.
-packaging/debian/build-deb.sh dist/release/omnibuild-0.1.2-linux-x86_64.tar.gz \
-  0.1.2 amd64 dist/packages
-sudo apt install ./dist/packages/omnibuild_0.1.2_amd64.deb
-
-# Install the Homebrew formula via a temporary local tap
-# (current Homebrew no longer installs formulae by file path).
-mkdir -p /tmp/homebrew-omnibuild/Formula
-cp packaging/homebrew/omnibuild.rb /tmp/homebrew-omnibuild/Formula/
-mkdir -p "$(brew --repository)/Library/Taps/mukesh-craft"
-ln -sfn /tmp/homebrew-omnibuild "$(brew --repository)/Library/Taps/mukesh-craft/homebrew-omnibuild"
-brew install mukesh-craft/omnibuild/omnibuild
-```
-
-The packaging CI job installs the synthetic `.deb` from a trusted local apt repository
-and runs `omnibuild --version` plus `omnibuild doctor`. The manual packaging workflow
-performs the same install-and-run check for the generated `.deb`, the local Homebrew
-formula and the Chocolatey package on native runners.
-
-See [`packaging/README.md`](packaging/README.md) for the exact `.deb`, apt repository,
-Termux, winget, Scoop and Chocolatey publication steps. Current gaps: there is no
-static-musl Linux archive (the `.deb` uses the glibc archive, matching Debian/Ubuntu)
-and no prebuilt Android binary archive (the Termux recipe builds from the source
-tarball). The APT repository is unsigned until GPG signing secrets are configured.
-
-### Self-hosting and reproducible releases
-
-OmniBuild builds itself. The v0.1.2 release archives were produced from the release tag
-by `.github/workflows/release-assets.yml` running `omnibuild package` on this repository,
-then executed on native CI runners where the platform allows it:
-
-- `android-arm64` — native build on Termux;
-- `linux-x86_64-musl` — Cargo cross-build with `-Z build-std` and Zig linking; executed
-  under `qemu-x86_64`;
-- `windows-x86_64` — Cargo cross-build with the Windows binutils wrappers; executed on
-  GitHub Actions `windows-latest`;
-- `macos-arm64` — Cargo cross-build through Zig, ad-hoc signed with `rcodesign`, and
-  executed on GitHub Actions `macos-26-arm64`.
-
-Two reproducibility details worth knowing:
-
-- The Cargo adapter sets `SOURCE_DATE_EPOCH=0` for Windows targets (unless the caller
-  already set it), so PE headers no longer embed a wall-clock timestamp; consecutive
-  verification builds produce identical PE hashes.
-- Hash differences across manual builds are usually explained by LTO settings and that
-  timestamp — both are recorded in the manifest (`commands`, `toolchain`), which is the
-  point: hashes are only meaningful alongside the exact invocation that produced them.
-
-### Build for macOS from Termux
-
-macOS builds use Zig for linking and `rcodesign` for ad-hoc signing:
-
-```bash
-cargo install apple-codesign --locked --no-default-features
-omnibuild release --path . --target macos-arm64
-./scripts/run-macos.sh ./dist/<project>/macos-arm64/<artifact> --version
-```
-
-Run `scripts/run-macos.sh` on the Mac. It removes the quarantine attribute, applies an
-ad-hoc signature if needed, and executes the artifact. The macOS CI job runs the same
-script against a native build, and the cross-built macOS archive was verified and
-executed on GitHub Actions `macos-26-arm64` with `codesign --verify` passing.
+Publishing details — package-manager recipes and local install tests
+([docs/publishing.md](docs/publishing.md)), self-hosted release provenance and building
+for macOS from Termux ([docs/architecture.md](docs/architecture.md#releases-and-self-hosting))
+— are kept with the maintainer docs.
 
 ## Highlights
+
 
 | Question | Answer |
 |---|---|
@@ -272,77 +199,26 @@ executed on GitHub Actions `macos-26-arm64` with `codesign --verify` passing.
 
 ## Why this project exists
 
-
-Cross-building usually starts as a shell script. Then the script grows target branches,
-environment overrides, special cases, and a collection of “it built” claims that nobody
-can reproduce later. The important question gets lost:
-
-**Did this target build — and did the binary actually run?**
+Cross-building usually starts as a shell script that grows target branches and “it built”
+claims nobody can reproduce. The question gets lost: **did this target build — and did the
+binary actually run?**
 
 OmniBuild started while building [Flint](https://github.com/mukesh-craft/Flint) on
-Termux/Android. The device is aarch64 Android, but the interesting targets are Linux,
-Windows, macOS and WASM experiments. Each existing tool answered part of the problem:
+Termux/Android (aarch64), where the interesting targets are Linux, Windows, macOS and
+WASM. Cargo/CMake/Flint compile, Zig cross-links, qemu/wasmtime run what they can — but
+shell glue rarely records what happened. OmniBuild is the glue **and** the audit trail.
 
-- Cargo, CMake and Flint know how to compile their own projects.
-- Zig can cross-compile C/C++ and link almost anything.
-- qemu can run some x86-64 binaries; wasmtime runs WASI.
-- Shell scripts can glue them together, but they rarely record what happened.
+Where it is used: Flint releases · Termux as a build workstation · self-hosted release
+gates · CI artifact audits · cross-compilation debugging and education.
 
-OmniBuild is the glue **and** the audit trail. It does not replace the build systems; it
-selects them, runs them without a shell, verifies the output, and records the difference
-between **built**, **inspected**, **executed** and **tested**.
-
-This project exists because a build result should be evidence, not an assumption.
-
-### Where it is used
-
-- **Flint development and releases** — cross-builds Flint for Linux, Windows, macOS and
-  WASI, links its runtime with Zig, records which targets actually ran.
-- **Termux/Android as a build workstation** — native Android builds plus Linux/desktop
-  cross-builds from a phone or tablet; qemu/wasmtime only where execution is trustworthy.
-- **Release gates and CI audits** — self-hosted release archives, executed on native CI
-  runners, with machine-readable records of commands, hashes and verification levels.
-- **Cross-compilation debugging and education** — `plan` explains readiness before you
-  build; `doctor` and per-target logs expose missing tools and linker failures.
-- **Local-first packaging** — release archives and checksums without a hosted build
-  service.
-
-### Design principles
-
-1. **Evidence over claims.** A target is not “working” because a compile command returned
-   zero. It has to pass inspection, and it is only “executed” if it actually ran.
-2. **Orchestrate, do not replace.** Cargo, CMake, Flint, Zig, qemu and wasmtime remain
-   responsible for their own jobs.
-3. **Target-first planning.** The target registry is explicit. Readiness, triples, binary
-   formats and missing tools are reported before a build starts.
-4. **No hidden shell.** Commands are spawned directly with explicit arguments, working
-   directories, environment variables, timeouts and log files.
-5. **Local-first and inspectable.** The cache is local, manifests are plain JSON, and the
-   command history is preserved on disk.
-6. **Honest limits.** Unsupported, experimental and inspect-only targets are labelled as
-   such rather than silently promoted.
+Design principles: evidence over claims · orchestrate, do not replace · target-first
+honest planning · no hidden shell · local-first and inspectable · honest limits. The full
+rationale is in [docs/architecture.md](docs/architecture.md#why-omnibuild-exists-full-text)
 
 ## What it can really do
 
-
-These are the capabilities implemented and exercised in this repository. Nothing below is
-a promise about an untested platform.
-
-| Capability | What actually works |
-|---|---|
-| Project detection | Cargo, CMake, Flint, Go, SwiftPM, .NET, Maven, Gradle, npm and Python markers, including monorepo scans. Detection skips build/cache directories and respects `.gitignore`, so staged runtimes and build output are not reported as phantom projects. |
-| Build planning | Target readiness, native vs cross reporting, host-appropriate missing-tool hints (`brew install …` on macOS, `pkg install …` on Termux), per-target triples, and a `--all` view. For Linux cross targets, projects with pkg-config-driven native deps (glib/GTK/WebKit via `*-sys` crates) are only READY when a cross pkg-config sysroot is configured (`PKG_CONFIG_SYSROOT_DIR` or `PKG_CONFIG_PATH_<target>` containing `glib-2.0.pc`); otherwise plan reports BLOCKED with the missing sysroot. |
-| Native builds | Cargo, CMake, Flint, Go, Swift, .NET, Maven, Gradle, npm and Python projects on the host target. Maven/Gradle produce jar archives, npm produces an `npm pack` tarball and Python a `pip wheel` wheel: archives are inspected and checksummed, never smoke-executed. |
-| Cargo cross-builds | Linux x86-64 gnu/musl, Linux aarch64, Linux riscv64, Windows x86-64, macOS ARM64 and WASI (`wasm32-wasi`). Uses the installed target std or falls back to `-Z build-std` with `rust-src`; Zig handles linking, and cross builds export per-target `CC_<target>`/`CXX_<target>`/`AR_<target>` (plus `TARGET_CC`/`TARGET_CXX`/`TARGET_AR`) pointing at zig `cc`/`c++`/`ar` wrappers that drop cc-rs's rustc-triple `--target`/`-arch` arguments so C dependencies cross-compile; `rcodesign` ad-hoc signs Mach-O artifacts. Android aarch64 cross-builds work when an NDK sysroot is detected (`ANDROID_NDK_HOME` or `$ANDROID_SDK_ROOT/ndk/<version>`), linking through the NDK clang driver or zig with the NDK stub dir. Windows ARM64 (gnullvm) works when LLVM-MinGW is installed (`$LLVM_MINGW_DIR` or `<prefix>-clang` on PATH), linking through its prefixed clang. |
-| CMake cross-builds | Linux x86-64 gnu/musl, Linux aarch64, Windows x86-64, Linux riscv64 and WASI (`wasm32-wasi`) through Zig compiler/archiver wrappers and a generated CMake toolchain file. |
-| Flint cross-builds | Linux x86-64/aarch64/riscv64, Windows x86-64 and macOS ARM64 through `flintc` plus Zig-compiled Flint runtime sources. Windows/macOS/RISC-V use emitted LLVM IR with a small entry wrapper; RISC-V IR is retargeted to Zig's hard-float `lp64d` ABI. macOS artifacts are ad-hoc signed. Flint WASI uses LLVM IR plus a small POSIX shim and Zig's WASI libc. |
-| Artifact inspection | Verified for ELF, PE/COFF, WebAssembly and Mach-O: format, architecture, executable kind, size and SHA-256. macOS artifacts are ad-hoc signed so they can run on a Mac. |
-| Runtime smoke test | Runs native artifacts directly, `linux-x86_64-musl` through `qemu-x86_64`, and WASI artifacts through `wasmtime`. A non-running artifact is never reported as `executed`. |
-| Project test suites | `--project-tests` (or `verification.run_project_tests: true`) runs the project's own suite after a successful build+inspect — `cargo test`, `ctest`, `go test`, `mvn test`, `gradle test`, `npm test`, `swift test`, `dotnet test`, pytest/unittest. Passing suites upgrade the level to `tested`; failing suites fail the target with the artifact kept in the manifest. Cross test runs happen only where a runner exists (Cargo musl/qemu and WASI/wasmtime). |
-| Local cache | Implemented and tested: content-addressed cache of successful final artifacts. Cache hits restore, re-hash, re-verify and, when execution is enabled, re-run the artifact with zero build commands. |
-| Packaging | Implemented and tested: per-target `.tar.gz` and `.zip` archives with the artifact, target manifest, release manifest and `SHA256SUMS`; plus a package manifest and top-level checksums. |
-| Machine-readable output | Text, JSON and YAML output for every inspection and build command. |
-| Reproducibility records | Source path and Git state, toolchain versions, exact commands, logs, artifact hashes, cache keys and verification levels in manifests. |
+Ten adapters, one evidence pipeline. The full capability table (detection, planning
+semantics, cross-build mechanics) is in [docs/architecture.md](docs/architecture.md#capability-details).
 
 ### Adapters at a glance
 
@@ -365,7 +241,7 @@ These results were produced on Termux aarch64 with CMake 4.4.5, Zig 0.17.0,
 qemu-x86_64 11.1.3, wasmtime 50.0.1, Rust 1.99.1 (including `rust-src` and the
 `wasm32-wasip1` std), Flint 0.0.23 and rcodesign 0.29.0. macOS and Windows archive
 execution was additionally checked on GitHub Actions. 0.1.2 additions verified on
-macOS ARM64 in Dec 2026 (Zig 0.17.1, Android NDK r27c, LLVM-MinGW 20261202):
+macOS ARM64 during the 0.1.2 cycle (Zig 0.17.1, Android NDK r27c, LLVM-MinGW 20261202):
 windows-arm64 and macOS x86_64 Cargo cross-builds, and Android cross-builds with
 an NDK — all inspected as PE/ELF with the correct architecture. They are
 environment-specific, not universal support claims.
@@ -384,53 +260,17 @@ environment-specific, not universal support claims.
 | `windows-arm64` | 3 | Cargo (LLVM-MinGW) | Cross-built and inspected (PE/aarch64); Experimental without LLVM-MinGW |
 | `android-arm64` (cross) | 1 | Cargo (NDK) | Cross-built with an NDK sysroot and inspected (ELF/aarch64) |
 
-How the cross-builds in this table actually happen:
+How the cross-builds happen:
 
-- **Cargo** uses the installed target `std` when present; otherwise OmniBuild builds
-  `std` from `rust-src` (`RUSTC_BOOTSTRAP=1`, `-Z build-std=std,panic_abort`), and links
-  through Zig. Windows build-std additionally needs `llvm-dlltool` and `llvm-ar`.
-- **CMake** goes through Zig compiler/archiver wrappers and a generated toolchain file.
-- **Flint** uses `flintc` for the target object/IR and Zig for the C runtime and link.
-  Windows emits LLVM IR and links a MinGW PE; macOS emits LLVM IR, links a Mach-O and
-  ad-hoc signs it. RISC-V Flint re-emits LLVM IR, retargets the module to Zig's
-  `riscv64-linux-gnu` triple and compiles it as hard-float `lp64d`, avoiding the
-  soft-float objects that `flintc` emits directly. Android Flint builds run natively on
-  the Android host.
-- **macOS** builds use Zig for linking and `rcodesign`
-  (`cargo install apple-codesign --locked`) for ad-hoc signing.
-- `--all` means every supported registry entry, including experimental ones; it does not
-  mean every entry can execute. Flint WASI works for the verified fixture and runtime,
-  with the limitations listed under [Known limitations](#known-limitations).
-
-## What OmniBuild is not
-
-
-Being explicit here is more useful than a longer feature list.
-
-- **Not a replacement build system.** It does not replace Cargo, CMake, Flint, Zig or
-  Cross; it selects, invokes and records them. Your build files stay yours.
-- **Not a compiler.** Ten adapters exist (Cargo, CMake, Flint, Go, SwiftPM, .NET, Maven,
-  Gradle, npm, Python), but the compiling is always done by the project's own toolchain.
-- **Not a test framework.** With `--project-tests` it runs your existing suite (cargo
-  test, ctest, go test, …) and records the result; it does not write or replace tests.
-  Without that flag, `verification.run_tests` is only an artifact smoke test.
-- **Not a sandbox.** Build scripts run with your permissions. See
-  [Security and trust model](docs/architecture.md#security-and-trust-model) — do not point it at untrusted
-  repositories without an external sandbox.
-- **Not a remote build service.** No hosted workers, remote scheduling, accounts, billing
-  or dashboard. Some configuration fields for those ideas exist as placeholders.
-- **Not production-ready.** 0.1.2 is an experimental proof of concept with a deliberately
-  narrow verified matrix; the CLI may change. Use it to make build evidence explicit, not
-  as the only gate for a production release.
-- **Not every target.** Only the registry entries in the [matrix](#verified-target-matrix)
-  are supported; standard-library builds can take several minutes the first time.
-- **Not a complete Flint WASI runtime.** Flint WASI compiles and runs the verified
-  fixture. `flint_command`/`flint_command_output` return `ENOSYS`; signal, process-clock
-  and pthread behavior is emulated or limited.
-- **Not a source of platform overclaims.** Per-target evidence is scoped to where each
-  artifact was built and run — see [Known limitations](#known-limitations).
+- **Cargo** — installed target `std`, else `-Z build-std` from `rust-src`; Zig links;
+  `rcodesign` ad-hoc signs Mach-O.
+- **CMake** — Zig compiler/archiver wrappers + generated toolchain file.
+- **Flint** — `flintc` objects/IR + Zig runtime/link; RISC-V retargeted to hard-float `lp64d`.
+- `--all` selects every registry entry including experimental ones — not a promise that
+  every entry can execute on this host.
 
 ## Commands
+
 
 
 | Command | What it does today |
@@ -454,40 +294,16 @@ Monorepos are detected, but a build currently targets the **primary detected pro
 
 ## How a run works
 
-
 ```text
-detect → plan readiness → select adapter → build
-      → inspect binary → optionally execute → optionally run project tests → cache
-      → write target/release manifests → package
+detect → plan → build → inspect → execute/test → cache/record → package
 ```
 
-Stage by stage:
-
-1. **Detect** — scan for project markers, skipping build/cache directories and anything
-   `.gitignore`d, so staged runtimes are never mistaken for projects.
-2. **Plan** — pick the primary project and targets, then check readiness *before*
-   building: toolchain present? sysroot/NDK/std available? pkg-config sysroot configured
-   for native deps? Missing pieces are reported as `BLOCKED` with the remedy, or
-   `EXPERIMENTAL` when a target is known-fragile.
-3. **Build** — dispatch to the adapter (Cargo/CMake/Flint/Go/Swift/.NET/Maven/Gradle/npm/
-   Python). Commands are spawned directly, never through a shell: explicit args, working
-   directory, environment, timeout and log file for every invocation.
-4. **Inspect** — open the artifact with the `object` crate and check format, architecture,
-   kind, size and SHA-256. The file extension and the adapter's claim are never trusted.
-5. **Execute** — only when a trustworthy runtime exists here: native host, `qemu-x86_64`
-   for musl, `wasmtime` for WASI. Otherwise the level stops at `inspected`.
-6. **Test** — only with `--project-tests`: run the project's own suite via the adapter's
-   `test_command`; passing upgrades the level to `tested`.
-7. **Cache + record** — store the verified artifact in the content-addressed cache, then
-   write per-target and release JSON manifests (commands, logs, hashes, levels).
-8. **Package** — optionally stage artifact + manifests into flat `.tar.gz`/`.zip`
-   archives with `SHA256SUMS`.
-
-Failures are evidence too: a failed command fails the target and is preserved in its
-manifest (including which stage failed) instead of being hidden or aborting the whole
-run's record-keeping.
+Commands are spawned directly with explicit args, cwd, environment, timeout and log file —
+never through a shell. Failures fail the target and stay in its manifest as evidence. The
+stage-by-stage breakdown is in [docs/architecture.md](docs/architecture.md#how-a-run-works-full-text).
 
 ## Under the hood
+
 
 OmniBuild is a single Rust binary (about 8,900 lines) built around one evidence pipeline —
 detect → plan → build → inspect → verify → record → package. Commands are spawned
@@ -498,95 +314,15 @@ Implementation details — the module map, adapter/target selection internals, t
 verification model, cache keys, the security model, the CI evidence map, repository
 layout and the development workflow — live in [docs/architecture.md](docs/architecture.md).
 
-## A manifest, explained
+## Manifests
 
-
-Every target build writes `dist/<project>/<target>/manifest.json`. Here is a condensed
-sample (the same shape the landing page's `manifest.json` toggle shows):
-
-```json
-{
-  "schema_version": 1,
-  "project": "demo",
-  "adapter": "cargo",
-  "target": { "id": "windows-x86_64", "os": "windows", "arch": "x86_64",
-              "abi": "gnu", "llvm_triple": "x86_64-windows-gnu", "binary_format": "PE" },
-  "build_mode": "release",
-  "source": { "path": ".", "git_commit": "0f919b8", "git_dirty": false },
-  "status": "success",
-  "verification": {
-    "level": "executed",
-    "checks": [
-      { "name": "file exists", "passed": true, "detail": "dist/demo/windows-x86_64/demo.exe" },
-      { "name": "binary format", "passed": true, "detail": "expected PE, got PE" },
-      { "name": "architecture", "passed": true, "detail": "expected x86_64, got x86_64" },
-      { "name": "executable kind", "passed": true, "detail": "executable" }
-    ]
-  },
-  "toolchain": { "cargo": "1.99.1", "zig": "0.15.1" },
-  "artifact": { "path": "dist/demo/windows-x86_64/demo.exe", "file_name": "demo.exe",
-                "size": 812345, "sha256": "b69f5175c8d24e71a3f05c92d8174e6b53fa09c21d784e5f6a93b82c47d1e650",
-                "format": "PE", "architecture": "x86_64", "kind": "executable" },
-  "commands": [ { "program": "cargo", "args": ["build", "--release"], "cwd": ".",
-                  "exit_code": 0, "success": true, "timed_out": false,
-                  "duration_ms": 42110, "log": "dist/demo/windows-x86_64/build.log" } ],
-  "run": { "program": "dist/demo/windows-x86_64/demo.exe", "args": [], "cwd": ".",
-           "exit_code": 0, "success": true, "timed_out": false,
-           "duration_ms": 12, "log": "dist/demo/windows-x86_64/run.log" },
-  "test_run": null,
-  "cache": null,
-  "error": null,
-  "generated_at_unix": 1796819791
-}
-```
-
-How to read it:
-
-- **`verification.level` + `checks`** — the evidence ladder in data form. `level` is the
-  highest rung *earned*; `checks` are the individual inspection results with human-readable
-  details (`expected PE, got PE`). If a run failed, the artifact is still recorded here at
-  level `inspected` with a failed execution check.
-- **`artifact.sha256`** — computed from the bytes on disk, never copied from a build log.
-  Verify any download against it (release archives ship `SHA256SUMS` for the same reason).
-- **`commands` / `run` / `test_run`** — every spawned command with program, args, cwd,
-  exit code, success, timeout flag, duration and log path. Spawning is direct (no shell),
-  so this list is the exact invocation history. `run` is the smoke execution; `test_run`
-  is the project suite when `--project-tests` is on (otherwise `null`).
-- **`toolchain`** — versions detected on the host at build time, so a hash mismatch months
-  later can be explained instead of agonised over.
-- **`source`** — path plus Git commit/dirty state the build came from.
-- **`cache`** — cache record on a hit (restored, re-hashed, re-inspected, re-run); `null`
-  on a cold build.
-- **`generated_at_unix` / `schema_version`** — when it was written, and which manifest
-  schema wrote it.
-
-The release-level `manifest.json` in `dist/<project>/` rolls the per-target records up
-into one summary (`targets[]` with level, artifact path, sha256 and manifest pointer).
-
-## Output layout
-
-
-With the default configuration:
-
-```text
-dist/<project>/
-├── manifest.json                 # release manifest
-├── <target>/
-│   ├── manifest.json             # target manifest
-│   ├── build.log                 # adapter/toolchain logs
-│   ├── run.log                   # present when the artifact was run
-│   └── <artifact>
-└── packages/
-    ├── manifest.json             # package manifest
-    ├── SHA256SUMS
-    ├── <project>-<target>-0.1.2.tar.gz
-    └── <project>-<target>-0.1.2.zip
-```
-
-The local cache lives in `.omnibuild-cache/` by default. Both `dist/` and
-`.omnibuild-cache/` are ignored by Git.
+Every build writes per-target and release JSON manifests: verification level and checks,
+artifact SHA-256, exact command records (build, smoke-run, test suite), toolchain
+versions, source Git state and cache records. The annotated schema and the on-disk output
+layout are in [docs/manifest.md](docs/manifest.md).
 
 ## Configuration
+
 
 
 `omnibuild init` writes a configuration with forward-compatible placeholders. The
@@ -629,67 +365,18 @@ the file so the schema can grow without breaking existing configurations.
 
 ## Installation requirements
 
-
-OmniBuild itself only needs Rust and Cargo. The tools below are needed only for the
-projects and targets you want to build — and `omnibuild doctor` / `omnibuild plan` tell
-you exactly which of them are present or missing (with a host-appropriate install hint).
-
-| Tool | Used for | Termux example |
-|---|---|---|
-| Rust/Cargo | Building OmniBuild and Cargo projects | `pkg install rust` |
-| Rust WASI std | Cargo `wasm32-wasip1` cross-builds | `pkg install rust-std-wasm32-wasip1` |
-| Rust source | Building missing target `std` from source | `pkg install rust-src` |
-| LLVM binutils | Windows build-std (`llvm-dlltool`, `llvm-ar`) | `pkg install llvm` |
-| CMake + Ninja | CMake projects | `pkg install cmake ninja` |
-| Zig | C/C++ cross-compilation and all cross-linking | `pkg install zig` |
-| Go | Go projects | `pkg install golang` |
-| Node.js + npm | npm projects | `pkg install nodejs` |
-| Swift | SwiftPM projects (native only) | `pkg install swift` |
-| .NET SDK | dotnet projects | `pkg install dotnet` |
-| JDK + Maven/Gradle | Maven/Gradle projects | `pkg install openjdk maven gradle` |
-| Python 3 + pip | Python projects (wheel builds) | `pkg install python` |
-| Android NDK | Android cross-builds (sysroot stubs + clang drivers) | `pkg install android-ndk` (or SDK `ndk/<version>`) |
-| LLVM-MinGW | Windows ARM64 (gnullvm) linking | `LLVM_MINGW_DIR` pointing at an llvm-mingw install |
-| rcodesign | Ad-hoc signing macOS artifacts off-Mac | `cargo install apple-codesign --locked` |
-| qemu-x86_64 | Executing `linux-x86_64-musl` artifacts | `pkg install qemu-user-x86-64` |
-| wasmtime | Executing WASI artifacts | `pkg install wasmtime` |
-| Flint | Flint projects | Build Flint and set `FLINTC=/path/to/flintc` |
-| tar + zip | Release archives | `pkg install tar zip` |
-
-Check what is available at any time:
-
-```bash
-omnibuild doctor
-omnibuild plan --target <target>
-```
-
-## FAQ
-
-### Does it run my test suite?
-
-Yes — optionally, with `--project-tests` (see [The evidence ladder](#the-evidence-ladder)
-and [Quick start](#quick-start)). Without that flag, `verification.run_tests` is only an
-artifact smoke test.
-
-### Why is a Windows build only “inspected” on Termux?
-
-The host has no Windows runtime. OmniBuild can verify the PE/COFF format and
-architecture, but it will not claim the binary executed. The same artifact executed on
-GitHub Actions `windows-latest` is reported as `executed` there.
-
-### Why is `linux-x86_64-musl` used for runtime checks?
-
-Zig's glibc dynamic binaries segfault under Termux qemu, while static musl binaries run
-reliably. `linux-x86_64` gnu builds are therefore inspected, not executed, in this
-environment.
-
-### Is it production-ready?
-
-No. It is an experimental 0.1.2 proof of concept with a deliberately narrow verified
-matrix. Use it to make build evidence explicit, not as the only gate for a production
-release. See [Known limitations](#known-limitations).
+OmniBuild itself needs only Rust/Cargo. Per-target tools (Zig, CMake/Ninja, NDK,
+LLVM-MinGW, qemu, wasmtime, Go, Swift, .NET, JDK+Maven/Gradle, Node, Python, Flint,
+`rcodesign`) are needed only for the projects and targets you build — `omnibuild doctor`
+and `omnibuild plan` report what is present, what is missing, and the install hint for
+your host. The full tool table is in
+[docs/architecture.md](docs/architecture.md#installation-requirements-full-text).
 
 ## Known limitations
+
+OmniBuild coordinates other toolchains rather than replacing them, is not a sandbox, and
+makes no platform claims beyond the verified matrix. Current limits:
+
 
 
 These are current, intentional limits, not a wish list:
@@ -714,6 +401,7 @@ These are current, intentional limits, not a wish list:
 ## Roadmap
 
 
+
 Deferred, not implemented:
 
 - Shared/remote caches and compiler intermediate caching beyond Flint runtime objects.
@@ -726,6 +414,7 @@ Deferred, not implemented:
   Homebrew, winget, Scoop and Chocolatey packages to their registries.
 
 ## Contributing
+
 
 
 Issues and pull requests are welcome. Before changing behavior:
@@ -744,6 +433,7 @@ For local build/test details, the CI evidence map and the repository layout, see
 [docs/architecture.md](docs/architecture.md).
 
 ## License
+
 
 OmniBuild is source-available under the **OmniBuild License 1.0** ([LICENSE](LICENSE))
 with a separate **GPLv2-only** alternative ([COPYING](COPYING)) — the same code, your
