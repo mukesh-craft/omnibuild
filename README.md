@@ -377,10 +377,6 @@ your host. The full tool table is in
 OmniBuild coordinates other toolchains rather than replacing them, is not a sandbox, and
 makes no platform claims beyond the verified matrix. Current limits:
 
-
-
-These are current, intentional limits, not a wish list:
-
 | Area | Limitation |
 |---|---|
 | Build systems | Adapters exist for Cargo, CMake, Flint, Go, SwiftPM, dotnet, Maven, Gradle, npm and Python. Swift is native-only; dotnet supports linux/windows/macos x64/arm64 RIDs; Python wheels are built with the host Python. |
